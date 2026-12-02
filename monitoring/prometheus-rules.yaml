@@ -9,26 +9,29 @@ metadata:
 spec:
   groups:
     # ============================================================
-    # Application Availability Alerts
+    # Application availability and errors
     # ============================================================
     - name: kubewatch-app-availability
       rules:
+        # "or vector(0)" matters: when the deployment is scaled to 0 there are no scrape targets,
+        # so up{...} returns *nothing* and a plain "up == 0" would never fire during a total outage.
         - alert: KubeWatchAppDown
-          expr: up{job="kubewatch-app"} == 0
+          expr: (sum(up{job="kubewatch-app"}) or vector(0)) == 0
           for: 1m
           labels:
             severity: critical
             application: kubewatch-app
           annotations:
             summary: "KubeWatch application is down"
-            description: "The KubeWatch application target {{ $labels.instance }} has been down for more than 1 minute."
+            description: "No kubewatch-app instance has been reachable by Prometheus for more than 1 minute."
 
+        # Probe and scrape requests (/actuator/**) are excluded so they don't dilute the ratio.
         - alert: KubeWatchAppHighErrorRate
           expr: |
             (
-              sum(rate(http_server_requests_seconds_count{application="kubewatch-app", status=~"5.."}[5m]))
+              sum(rate(http_server_requests_seconds_count{application="kubewatch-app", uri!~"/actuator.*", status=~"5.."}[5m]))
               /
-              sum(rate(http_server_requests_seconds_count{application="kubewatch-app"}[5m]))
+              sum(rate(http_server_requests_seconds_count{application="kubewatch-app", uri!~"/actuator.*"}[5m]))
             ) > 0.1
           for: 2m
           labels:
@@ -36,17 +39,30 @@ spec:
             application: kubewatch-app
           annotations:
             summary: "High HTTP 5xx error rate on KubeWatch"
-            description: "More than 10% of HTTP requests are returning 5xx errors over the last 5 minutes. Current rate: {{ $value | humanizePercentage }}"
+            description: "{{ $value | humanizePercentage }} of requests returned 5xx over the last 5 minutes (threshold 10%)."
+
+        - alert: KubeWatchHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_server_requests_seconds_bucket{application="kubewatch-app", uri!~"/actuator.*"}[5m]))
+            ) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+            application: kubewatch-app
+          annotations:
+            summary: "KubeWatch p95 latency is high"
+            description: "95th percentile response time is {{ $value | humanizeDuration }} (threshold 500ms)."
 
     # ============================================================
-    # Resource Utilization Alerts
+    # Resource utilization
     # ============================================================
     - name: kubewatch-resource-alerts
       rules:
         - alert: KubeWatchHighCPU
           expr: |
             (
-              sum(rate(container_cpu_usage_seconds_total{namespace="kubewatch", container="kubewatch-app"}[5m]))
+              sum(rate(container_cpu_usage_seconds_total{namespace="kubewatch", pod=~"kubewatch-app-.*", container=""}[5m]))
               /
               sum(kube_pod_container_resource_limits{namespace="kubewatch", container="kubewatch-app", resource="cpu"})
             ) > 0.8
@@ -55,13 +71,13 @@ spec:
             severity: warning
             application: kubewatch-app
           annotations:
-            summary: "KubeWatch app CPU utilization is high"
-            description: "CPU utilization has exceeded 80% of the limit for 5 minutes. Current: {{ $value | humanizePercentage }}"
+            summary: "KubeWatch CPU utilization is high"
+            description: "CPU usage is {{ $value | humanizePercentage }} of the combined limit for 5 minutes."
 
         - alert: KubeWatchHighMemory
           expr: |
             (
-              sum(container_memory_working_set_bytes{namespace="kubewatch", container="kubewatch-app"})
+              sum(container_memory_working_set_bytes{namespace="kubewatch", pod=~"kubewatch-app-.*", container=""})
               /
               sum(kube_pod_container_resource_limits{namespace="kubewatch", container="kubewatch-app", resource="memory"})
             ) > 0.85
@@ -70,47 +86,15 @@ spec:
             severity: warning
             application: kubewatch-app
           annotations:
-            summary: "KubeWatch app memory utilization is high"
-            description: "Memory utilization has exceeded 85% of the limit for 5 minutes. Current: {{ $value | humanizePercentage }}"
+            summary: "KubeWatch memory utilization is high"
+            description: "Memory working set is {{ $value | humanizePercentage }} of the combined limit for 5 minutes."
 
-    # ============================================================
-    # Pod Health Alerts
-    # ============================================================
-    - name: kubewatch-pod-alerts
-      rules:
-        - alert: KubeWatchPodRestarting
-          expr: |
-            increase(kube_pod_container_status_restarts_total{namespace="kubewatch", container="kubewatch-app"}[1h]) > 3
-          for: 0m
-          labels:
-            severity: critical
-            application: kubewatch-app
-          annotations:
-            summary: "KubeWatch pod is restarting frequently"
-            description: "Pod {{ $labels.pod }} has restarted {{ $value }} times in the last hour."
-
-        - alert: KubeWatchPodNotReady
-          expr: |
-            kube_pod_status_ready{namespace="kubewatch", condition="true"} == 0
-          for: 5m
-          labels:
-            severity: warning
-            application: kubewatch-app
-          annotations:
-            summary: "KubeWatch pod is not ready"
-            description: "Pod {{ $labels.pod }} has been in a not-ready state for more than 5 minutes."
-
-    # ============================================================
-    # JVM Alerts
-    # ============================================================
-    - name: kubewatch-jvm-alerts
-      rules:
         - alert: KubeWatchJVMHeapHigh
           expr: |
             (
-              jvm_memory_used_bytes{application="kubewatch-app", area="heap"}
+              sum by (pod) (jvm_memory_used_bytes{application="kubewatch-app", area="heap"})
               /
-              jvm_memory_max_bytes{application="kubewatch-app", area="heap"}
+              sum by (pod) (jvm_memory_max_bytes{application="kubewatch-app", area="heap"} > 0)
             ) > 0.9
           for: 5m
           labels:
@@ -118,4 +102,58 @@ spec:
             application: kubewatch-app
           annotations:
             summary: "KubeWatch JVM heap usage is high"
-            description: "JVM heap usage has exceeded 90% on {{ $labels.instance }}. Current: {{ $value | humanizePercentage }}"
+            description: "Heap usage on {{ $labels.pod }} is {{ $value | humanizePercentage }} of max."
+
+    # ============================================================
+    # Pod health
+    # ============================================================
+    - name: kubewatch-pod-alerts
+      rules:
+        # Fires on any container restart (e.g. a failed liveness probe). Deleting a pod does NOT
+        # count: the replacement is a new pod with its own restart counter starting at 0.
+        - alert: KubeWatchPodRestarted
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="kubewatch", container="kubewatch-app"}[10m]) > 0
+          for: 0m
+          labels:
+            severity: warning
+            application: kubewatch-app
+          annotations:
+            summary: "KubeWatch container restarted"
+            description: "Container in pod {{ $labels.pod }} restarted in the last 10 minutes (liveness probe failure or crash)."
+
+        - alert: KubeWatchPodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="kubewatch", container="kubewatch-app"}[30m]) >= 3
+          for: 0m
+          labels:
+            severity: critical
+            application: kubewatch-app
+          annotations:
+            summary: "KubeWatch pod is crash-looping"
+            description: "Pod {{ $labels.pod }} restarted {{ $value | humanize }} times in 30 minutes."
+
+        - alert: KubeWatchPodNotReady
+          expr: |
+            sum by (pod) (kube_pod_status_ready{namespace="kubewatch", condition="true"}) == 0
+            and on (pod)
+            sum by (pod) (kube_pod_status_phase{namespace="kubewatch", phase="Running"}) == 1
+          for: 2m
+          labels:
+            severity: warning
+            application: kubewatch-app
+          annotations:
+            summary: "KubeWatch pod is running but not ready"
+            description: "Pod {{ $labels.pod }} has been running but not ready for more than 2 minutes."
+
+        - alert: KubeWatchReplicasMismatch
+          expr: |
+            kube_deployment_spec_replicas{namespace="kubewatch", deployment="kubewatch-app"}
+            != kube_deployment_status_replicas_available{namespace="kubewatch", deployment="kubewatch-app"}
+          for: 3m
+          labels:
+            severity: warning
+            application: kubewatch-app
+          annotations:
+            summary: "KubeWatch deployment does not have the desired number of available replicas"
+            description: "Available replicas have differed from the desired {{ $value }} for more than 3 minutes (rollout stuck, image missing, or pods failing)."

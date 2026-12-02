@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Chart.Name }}-config
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: {{ .Chart.Name }}
+data:
+  PROMETHEUS_URL: {{ .Values.config.prometheusUrl | quote }}
+  SERVICE_URL: {{ printf "http://%s.%s.svc.cluster.local:%v" .Chart.Name .Values.namespace .Values.service.port | quote }}
+  CHAOS_ENABLED: {{ .Values.config.chaosEnabled | quote }}
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,prometheus,info,metrics"

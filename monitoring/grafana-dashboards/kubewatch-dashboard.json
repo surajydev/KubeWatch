@@ -38,7 +38,7 @@
       "title": "Application Status",
       "type": "stat",
       "targets": [
-        { "expr": "up{job=\"kubewatch-app\"}", "legendFormat": "{{instance}}", "refId": "A" }
+        { "expr": "up{job=\"kubewatch-app\"}", "legendFormat": "{{pod}}", "refId": "A" }
       ]
     },
     {
@@ -62,7 +62,7 @@
       "title": "Running Pods",
       "type": "stat",
       "targets": [
-        { "expr": "count(kube_pod_status_ready{namespace=\"kubewatch\", condition=\"true\"})", "legendFormat": "Ready Pods", "refId": "A" }
+        { "expr": "sum(kube_pod_status_ready{namespace=\"kubewatch\", condition=\"true\"})", "legendFormat": "Ready Pods", "refId": "A" }
       ]
     },
     {
@@ -97,7 +97,7 @@
       "title": "Error Rate (5xx/total)",
       "type": "stat",
       "targets": [
-        { "expr": "sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", status=~\"5..\"}[5m])) / sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\"}[5m]))", "legendFormat": "Error Rate", "refId": "A" }
+        { "expr": "sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", uri!~\"/actuator.*\", status=~\"5..\"}[5m])) / sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", uri!~\"/actuator.*\"}[5m]))", "legendFormat": "Error Rate", "refId": "A" }
       ]
     },
     {
@@ -116,7 +116,7 @@
       "title": "HTTP Request Rate (per second)",
       "type": "timeseries",
       "targets": [
-        { "expr": "sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\"}[1m])) by (uri)", "legendFormat": "{{uri}}", "refId": "A" }
+        { "expr": "sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", uri!~\"/actuator.*\"}[1m])) by (uri)", "legendFormat": "{{uri}}", "refId": "A" }
       ]
     },
     {
@@ -128,7 +128,7 @@
       "title": "HTTP Response Latency (p95)",
       "type": "timeseries",
       "targets": [
-        { "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{application=\"kubewatch-app\"}[5m])) by (le, uri))", "legendFormat": "p95 {{uri}}", "refId": "A" }
+        { "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{application=\"kubewatch-app\", uri!~\"/actuator.*\"}[5m])) by (le, uri))", "legendFormat": "p95 {{uri}}", "refId": "A" }
       ]
     },
     {
@@ -173,9 +173,9 @@
       "title": "JVM Heap Memory",
       "type": "timeseries",
       "targets": [
-        { "expr": "jvm_memory_used_bytes{application=\"kubewatch-app\", area=\"heap\"}", "legendFormat": "Used {{id}}", "refId": "A" },
-        { "expr": "jvm_memory_max_bytes{application=\"kubewatch-app\", area=\"heap\"}", "legendFormat": "Max {{id}}", "refId": "B" },
-        { "expr": "jvm_memory_committed_bytes{application=\"kubewatch-app\", area=\"heap\"}", "legendFormat": "Committed {{id}}", "refId": "C" }
+        { "expr": "sum by (pod) (jvm_memory_used_bytes{application=\"kubewatch-app\", area=\"heap\"})", "legendFormat": "Used {{pod}}", "refId": "A" },
+        { "expr": "sum by (pod) (jvm_memory_max_bytes{application=\"kubewatch-app\", area=\"heap\"} > 0)", "legendFormat": "Max {{pod}}", "refId": "B" },
+        { "expr": "sum by (pod) (jvm_memory_committed_bytes{application=\"kubewatch-app\", area=\"heap\"})", "legendFormat": "Committed {{pod}}", "refId": "C" }
       ]
     },
     {
@@ -187,8 +187,8 @@
       "title": "JVM Non-Heap Memory",
       "type": "timeseries",
       "targets": [
-        { "expr": "jvm_memory_used_bytes{application=\"kubewatch-app\", area=\"nonheap\"}", "legendFormat": "Used {{id}}", "refId": "A" },
-        { "expr": "jvm_memory_committed_bytes{application=\"kubewatch-app\", area=\"nonheap\"}", "legendFormat": "Committed {{id}}", "refId": "B" }
+        { "expr": "sum by (pod) (jvm_memory_used_bytes{application=\"kubewatch-app\", area=\"nonheap\"})", "legendFormat": "Used {{pod}}", "refId": "A" },
+        { "expr": "sum by (pod) (jvm_memory_committed_bytes{application=\"kubewatch-app\", area=\"nonheap\"})", "legendFormat": "Committed {{pod}}", "refId": "B" }
       ]
     },
     {
@@ -207,7 +207,7 @@
       "title": "Pod CPU Usage",
       "type": "timeseries",
       "targets": [
-        { "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=\"kubewatch\", container=\"kubewatch-app\"}[5m])) by (pod)", "legendFormat": "{{pod}}", "refId": "A" }
+        { "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=\"kubewatch\", pod=~\"kubewatch-app-.*\", container=\"\"}[5m])) by (pod)", "legendFormat": "{{pod}}", "refId": "A" }
       ]
     },
     {
@@ -219,7 +219,7 @@
       "title": "Pod Memory Usage",
       "type": "timeseries",
       "targets": [
-        { "expr": "container_memory_working_set_bytes{namespace=\"kubewatch\", container=\"kubewatch-app\"}", "legendFormat": "{{pod}}", "refId": "A" }
+        { "expr": "container_memory_working_set_bytes{namespace=\"kubewatch\", pod=~\"kubewatch-app-.*\", container=\"\"}", "legendFormat": "{{pod}}", "refId": "A" }
       ]
     }
   ],

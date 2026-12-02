@@ -1,81 +1,96 @@
-# Custom values for kube-prometheus-stack Helm chart
+# Custom values for the kube-prometheus-stack Helm chart (pinned: 93.11.0)
 # Chart: prometheus-community/kube-prometheus-stack
-# Docs: https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack
+# Docs:  https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack
+#
+# Tuned for a single-node Minikube cluster on a laptop (~6 GB RAM).
 
 # ============================================================
-# Prometheus Configuration
+# Prometheus
 # ============================================================
 prometheus:
   prometheusSpec:
-    # Scrape interval
+    # Pinned explicitly (one patch below the chart default) so the image set is fixed and
+    # matches scripts\preload-images.bat.
+    image:
+      registry: quay.io
+      repository: prometheus/prometheus
+      tag: v3.15.1-distroless
     scrapeInterval: "15s"
     evaluationInterval: "15s"
-    retention: "7d"
+    retention: "2d"
 
-    # Resource limits for Prometheus
     resources:
       requests:
         cpu: "200m"
         memory: "512Mi"
       limits:
-        cpu: "500m"
-        memory: "1Gi"
+        cpu: "1"
+        memory: "1536Mi"
 
-    # Discover ServiceMonitors across all namespaces
+    # Discover ServiceMonitors and PrometheusRules in every namespace, regardless of labels.
+    # (By default the chart only picks up objects labelled release=monitoring.)
     serviceMonitorSelectorNilUsesHelmValues: false
     serviceMonitorNamespaceSelector: {}
     serviceMonitorSelector: {}
-
-    # Discover PrometheusRules across all namespaces
+    podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
     ruleNamespaceSelector: {}
     ruleSelector: {}
 
-    # Storage (optional - for minikube use emptyDir)
+    # Data lives in an emptyDir: fine for a demo, lost when the Prometheus pod is recreated.
     storageSpec: {}
 
 # ============================================================
-# Grafana Configuration
+# Grafana
 # ============================================================
 grafana:
   enabled: true
   adminUser: admin
-  adminPassword: kubewatch-admin
+  adminPassword: kubewatch-admin   # demo credential - change for anything real
 
-  # Default dashboards
   defaultDashboardsEnabled: true
   defaultDashboardsTimezone: "browser"
 
-  # Data source auto-provisioning
+  # The sidecar loads every ConfigMap labelled grafana_dashboard=1 as a dashboard
+  # (setup.bat creates one from monitoring/grafana-dashboards/kubewatch-dashboard.json).
   sidecar:
     dashboards:
       enabled: true
       searchNamespace: ALL
       label: grafana_dashboard
+      labelValue: "1"
       folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: false
     datasources:
       enabled: true
-      searchNamespace: ALL
 
-  # Resource limits
+  # Open the KubeWatch dashboard after login
+  grafana.ini:
+    dashboards:
+      default_home_dashboard_path: /tmp/dashboards/kubewatch-dashboard.json
+
   resources:
     requests:
       cpu: "100m"
-      memory: "256Mi"
+      memory: "192Mi"
     limits:
-      cpu: "300m"
+      cpu: "500m"
       memory: "512Mi"
 
-  # Service type for local access
   service:
     type: ClusterIP
 
 # ============================================================
-# Alertmanager Configuration
+# Alertmanager
 # ============================================================
 alertmanager:
   enabled: true
   alertmanagerSpec:
+    image:                      # pinned, see prometheusSpec.image
+      registry: quay.io
+      repository: prometheus/alertmanager
+      tag: v0.34.1
     resources:
       requests:
         cpu: "50m"
@@ -89,56 +104,80 @@ alertmanager:
       resolve_timeout: "5m"
 
     route:
-      receiver: "default-receiver"
+      receiver: "kubewatch-app"
       group_by: ["alertname", "namespace"]
       group_wait: "10s"
-      group_interval: "5m"
+      group_interval: "1m"
       repeat_interval: "1h"
       routes:
-        - match:
-            severity: critical
-          receiver: "critical-receiver"
+        # Always-firing heartbeat alerts from the chart: silence them.
+        - matchers:
+            - alertname =~ "Watchdog|InfoInhibitor"
+          receiver: "null"
+        # The app cannot receive a notification about its own outage: sending KubeWatchAppDown to
+        # the app's webhook always fails and then trips AlertmanagerClusterFailedToSendAlerts.
+        # It stays visible in Prometheus, Alertmanager and the dashboard; in production this
+        # route would point at email / Slack / a pager instead of "null".
+        - matchers:
+            - alertname = "KubeWatchAppDown"
+          receiver: "null"
+        - matchers:
+            - severity = "critical"
+          receiver: "kubewatch-app"
           group_wait: "5s"
 
     receivers:
-      - name: "default-receiver"
+      - name: "null"
+      # Alerts are delivered to the KubeWatch app's own webhook endpoint, which logs them
+      # and counts them in kubewatch_alert_notifications_total (shown on the dashboard).
+      # Replace or add email_configs / slack_configs here for real notifications.
+      - name: "kubewatch-app"
         webhook_configs:
-          - url: "http://alertmanager-webhook:9095/webhook"
-            send_resolved: true
-      - name: "critical-receiver"
-        webhook_configs:
-          - url: "http://alertmanager-webhook:9095/webhook"
+          - url: "http://kubewatch-app.kubewatch.svc.cluster.local:8080/api/alerts/webhook"
             send_resolved: true
 
     inhibit_rules:
       - source_matchers:
-          - severity = critical
+          - severity = "critical"
         target_matchers:
-          - severity = warning
+          - severity = "warning"
         equal: ["alertname", "namespace"]
+      # While the whole app is down, its other alerts would only fail to reach its webhook.
+      - source_matchers:
+          - alertname = "KubeWatchAppDown"
+        target_matchers:
+          - application = "kubewatch-app"
+          - alertname != "KubeWatchAppDown"
 
 # ============================================================
-# Node Exporter (for node-level metrics)
+# Exporters
 # ============================================================
 nodeExporter:
   enabled: true
 
-# ============================================================
-# kube-state-metrics (for Kubernetes object metrics)
-# ============================================================
 kubeStateMetrics:
   enabled: true
 
+# Minikube's control-plane components listen on localhost only, so Prometheus cannot
+# scrape them. Disable those targets (and their rules) to avoid false "...Down" alerts.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+
 # ============================================================
-# Default PrometheusRules
+# Default PrometheusRules shipped with the chart
 # ============================================================
 defaultRules:
   create: true
   rules:
-    alertmanager: true
-    general: true
-    kubernetesApps: true
-    kubernetesResources: true
-    kubernetesSystem: true
-    node: true
-    prometheus: true
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+    windows: false

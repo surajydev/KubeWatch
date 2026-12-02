@@ -26,6 +26,9 @@ Thumbs.db
 # Environment
 .env
 
+# Helm chart archives (local cache used by scripts/setup.bat; downloaded with `helm pull`)
+*.tgz
+
 # Temporary
 tmp/
 temp/

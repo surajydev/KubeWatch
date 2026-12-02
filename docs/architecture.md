@@ -1,102 +1,68 @@
-# KubeWatch Architecture and Demonstration Guide
+# KubeWatch – Architecture
 
-## System Architecture
+## Components
 
-### Architecture Diagram
+| Component | Where | Role |
+|-----------|-------|------|
+| `kubewatch-app` Deployment | ns `kubewatch` | Spring Boot 3.2 service, 2–5 replicas, probes, ConfigMap env |
+| `kubewatch-app` Service | ns `kubewatch` | ClusterIP :8080, load-balances across ready pods |
+| HPA | ns `kubewatch` | scales 2–5 on CPU (70 % of request) |
+| ServiceMonitor | ns `kubewatch` | scrape config for Prometheus (`/actuator/prometheus`, 15 s) |
+| PrometheusRule | ns `kubewatch` | 10 alert rules |
+| kube-prometheus-stack | ns `monitoring` | Prometheus Operator, Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter |
+| metrics-server | ns `kube-system` | resource metrics for the HPA and `kubectl top` |
+
+## Inside the application
 
 ```mermaid
 graph TB
-    subgraph "User / Browser"
-        U["Developer / Student"]
+    subgraph app["kubewatch-app (one pod)"]
+        HC["HomeController<br/>/api/info · /api/health<br/>/api/metrics-demo · /api/error-demo"]
+        DC["DashboardController<br/>/api/dashboard"]
+        DS["DashboardService<br/>(3 s cache)"]
+        PC["PrometheusClient"]
+        LM["LocalMetrics"]
+        WH["AlertWebhookController<br/>/api/alerts/webhook"]
+        TC["TrafficController<br/>/api/traffic"]
+        CC["ChaosController<br/>/api/load · /api/chaos/*"]
+        MM["Micrometer registry<br/>/actuator/prometheus"]
+        UI["static/index.html<br/>(dashboard UI)"]
     end
-
-    subgraph "Kubernetes Cluster (Minikube)"
-        subgraph "kubewatch namespace"
-            APP1["kubewatch-app Pod 1"]
-            APP2["kubewatch-app Pod 2"]
-            SVC["ClusterIP Service<br/>:8080"]
-            SM["ServiceMonitor"]
-            HPA["HorizontalPodAutoscaler"]
-        end
-
-        subgraph "monitoring namespace"
-            PROM["Prometheus Server"]
-            GRAF["Grafana"]
-            AM["Alertmanager"]
-            NE["Node Exporter"]
-            KSM["kube-state-metrics"]
-        end
-
-        MS["Metrics Server"]
-    end
-
-    U -->|"port-forward :8080"| SVC
-    U -->|"port-forward :3000"| GRAF
-    U -->|"port-forward :9090"| PROM
-    U -->|"port-forward :9093"| AM
-
-    SVC --> APP1
-    SVC --> APP2
-
-    APP1 -->|"/actuator/prometheus"| SM
-    APP2 -->|"/actuator/prometheus"| SM
-    SM -->|"scrape targets"| PROM
-
-    NE -->|"node metrics"| PROM
-    KSM -->|"k8s object metrics"| PROM
-
-    PROM -->|"data source"| GRAF
-    PROM -->|"alert rules"| AM
-
-    HPA -->|"scales"| APP1
-    HPA -->|"scales"| APP2
-    MS -->|"resource metrics"| HPA
+    UI -- "fetch every 5 s" --> DC --> DS
+    DS --> PC -- "PromQL over HTTP" --> PROM[("Prometheus")]
+    DS -. "fallback when Prometheus is down" .-> LM --> MM
+    HC --> MM
+    WH --> MM
+    TC -- "via Service DNS" --> SVC[("kubewatch-app Service")]
+    CC -- "AvailabilityChangeEvent" --> PROBES["liveness / readiness state"]
+    AM[("Alertmanager")] --> WH
 ```
 
-### Data Flow
+### Dashboard modes
+| Mode | When | Data |
+|------|------|------|
+| **Live · cluster** | app can reach `PROMETHEUS_URL` | all replicas, pods table, 30-min series, HPA, alerts |
+| **Live · this instance** | running locally without Prometheus | this JVM's Micrometer meters; charts built in the browser |
+| **Demo · simulated** | page opened with no backend (file / Vercel) | generated sample data, labelled in the UI |
+| **Connection lost** | backend was reachable, then failed | last data kept; retries every 5 s |
 
-1. **Application Metrics Flow:**
-   - Spring Boot Actuator exposes metrics via Micrometer at `/actuator/prometheus`
-   - ServiceMonitor tells Prometheus where to scrape
-   - Prometheus scrapes metrics every 15 seconds
-   - Grafana queries Prometheus and displays dashboards
+## Request and data flows
 
-2. **Kubernetes Metrics Flow:**
-   - kube-state-metrics exports Kubernetes object states (pod status, replicas, restarts)
-   - Node Exporter exports host-level metrics (CPU, memory, disk)
-   - Metrics Server provides resource metrics for HPA
+1. **Scraping** – the Prometheus Operator turns the ServiceMonitor into scrape config. Prometheus scrapes every pod endpoint behind the Service and adds `namespace`, `pod`, `service` labels.
+2. **Dashboards** – Grafana and `/api/dashboard` run PromQL against Prometheus. Health-probe and scrape requests (`uri=/actuator/**`) are excluded from traffic, error and latency figures.
+3. **Alerting** – Prometheus evaluates rules every 15 s → Alertmanager (grouping by `alertname, namespace`; critical inhibits matching warnings; `Watchdog` routed to a null receiver) → webhook `kubewatch-app.kubewatch.svc:8080/api/alerts/webhook` → logged + `kubewatch_alert_notifications_total`.
+4. **Autoscaling** – metrics-server → HPA (CPU only; scale-down stabilisation 60 s).
+5. **Rollouts** – RollingUpdate with `maxSurge 1`, `maxUnavailable 0`; readiness gates traffic; `preStop` sleep + Spring graceful shutdown drain in-flight requests.
 
-3. **Alerting Flow:**
-   - Prometheus evaluates PrometheusRule alert expressions
-   - When conditions are met, alerts fire to Alertmanager
-   - Alertmanager groups, routes, and sends notifications
+## Key design decisions
 
-## Key Components
-
-| Component | Purpose | Namespace |
-|-----------|---------|-----------|
-| kubewatch-app | Spring Boot REST API with Actuator metrics | kubewatch |
-| Prometheus | Metrics collection and storage | monitoring |
-| Grafana | Dashboard visualization | monitoring |
-| Alertmanager | Alert routing and notification | monitoring |
-| ServiceMonitor | Auto-discovery of scrape targets | kubewatch |
-| HPA | Auto-scaling based on resource usage | kubewatch |
-| kube-state-metrics | Kubernetes object metrics | monitoring |
-| Node Exporter | Node-level metrics | monitoring |
-
-## Demonstration Scenarios
-
-### Scenario 1: Application Health Monitoring
-Show that Grafana displays real-time application health, request rates, and JVM metrics.
-
-### Scenario 2: Error Rate Alert
-Hit `/api/error-demo` repeatedly to trigger the high error rate alert.
-
-### Scenario 3: Pod Recovery
-Delete a pod and show Kubernetes recreates it automatically.
-
-### Scenario 4: Scaling
-Scale replicas up/down and observe HPA behavior.
-
-### Scenario 5: Rolling Update
-Update the image tag and demonstrate zero-downtime deployment.
+| Decision | Why |
+|----------|-----|
+| Latency histogram enabled (`percentiles-histogram`) | p95/p99 must be computed in Prometheus to aggregate across pods; client-side percentiles can't be summed |
+| HPA on CPU only | JVM heap does not shrink after load, so a memory target scales out and never back in |
+| `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=60` | heap follows the container limit; leaves room for non-heap memory under 512Mi |
+| `AppDown` uses `or vector(0)` | with 0 replicas there are no targets and `up == 0` would return nothing |
+| Traffic generator calls the Service, not localhost | `kubectl port-forward svc/...` pins to one pod; going through the Service shows real load balancing |
+| Webhook receiver in the app | closes the alert loop without extra infrastructure; real receivers (email/Slack) slot into the same route |
+| Minikube control-plane scrapes disabled | those components bind to localhost in Minikube and would raise permanent false "down" alerts |
+| Monitoring chart pinned (93.11.0) | reproducible installs; values keys change between major chart versions |

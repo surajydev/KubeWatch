@@ -4,6 +4,7 @@ spring:
 
 server:
   port: 8080
+  shutdown: graceful            # finish in-flight requests when Kubernetes stops a pod
 
 management:
   endpoints:
@@ -14,17 +15,34 @@ management:
     health:
       show-details: always
       probes:
-        enabled: true
-    prometheus:
+        enabled: true           # /actuator/health/liveness and /actuator/health/readiness
+  info:
+    build:
       enabled: true
+    java:
+      enabled: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true
   metrics:
     tags:
       application: kubewatch-app
-    export:
-      prometheus:
-        enabled: true
-  health:
-    livenessstate:
-      enabled: true
-    readinessstate:
-      enabled: true
+    distribution:
+      # Publish histogram buckets so Prometheus can compute p95/p99 latency
+      # (http_server_requests_seconds_bucket). Without this the latency panels are empty.
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 50ms, 100ms, 250ms, 500ms, 1s
+
+kubewatch:
+  # Version shown in the UI and /api/info. Overridden by the APP_VERSION env var baked into the image.
+  version: ${APP_VERSION:}
+  # In-cluster addresses of the monitoring stack. The dashboard API queries these for cluster-wide data
+  # and falls back to this pod's own metrics when they are unreachable (e.g. running locally).
+  prometheus-url: ${PROMETHEUS_URL:http://localhost:9090}
+  # The app's own Service URL. /api/traffic sends requests here so kube-proxy spreads them over all replicas.
+  service-url: ${SERVICE_URL:http://localhost:${server.port}}
+  # Demo endpoints (/api/traffic, /api/load, /api/chaos/*) used for the autoscaling and self-healing demos.
+  chaos-enabled: ${CHAOS_ENABLED:true}

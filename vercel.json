@@ -1,8 +1,12 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "",
+  "installCommand": "",
+  "framework": null,
+  "outputDirectory": "app/src/main/resources/static",
   "cleanUrls": true,
-  "rewrites": [
-    { "source": "/", "destination": "/index.html" },
-    { "source": "/frontend", "destination": "/frontend/index.html" },
-    { "source": "/dashboard", "destination": "/index.html" }
+  "redirects": [
+    { "source": "/dashboard", "destination": "/", "permanent": false },
+    { "source": "/frontend", "destination": "/", "permanent": false }
   ]
 }

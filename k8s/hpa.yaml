@@ -12,16 +12,27 @@ spec:
     name: kubewatch-app
   minReplicas: 2
   maxReplicas: 5
+  # CPU only. A JVM keeps its heap after load drops, so a memory target would scale out
+  # and never scale back in (with the old 80%-of-256Mi target the app sat at 5 replicas while idle).
   metrics:
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 70
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 80
+          averageUtilization: 70    # % of the 250m CPU request, averaged across pods
+  behavior:
+    scaleUp:
+      # CPU must stay above target for 60s before adding pods. A JVM burns ~350m for its first
+      # minute (class loading, JIT); without this window the HPA scaled to 5 pods right after start-up.
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 60   # default is 300s; shorter so the demo scales back in visibly
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30

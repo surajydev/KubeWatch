@@ -1,19 +1,30 @@
-# KubeWatch App Helm Values
+# KubeWatch App Helm values
+# Alternative to the plain manifests in k8s/. Use ONE of the two, not both:
+#   helm upgrade --install kubewatch-app ./helm/kubewatch-app -n kubewatch --create-namespace
+namespace: kubewatch
+
+# Leave false when installing with --create-namespace (otherwise Helm tries to create it twice).
+createNamespace: false
+
 replicaCount: 2
 
 image:
   repository: kubewatch-app
   tag: "1.0.0"
-  pullPolicy: Never
+  pullPolicy: Never          # image is built inside Minikube's Docker daemon
 
 service:
   type: ClusterIP
   port: 8080
 
+config:
+  prometheusUrl: "http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090"
+  chaosEnabled: "true"
+
 resources:
   requests:
-    cpu: "100m"
-    memory: "256Mi"
+    cpu: "250m"
+    memory: "384Mi"
   limits:
     cpu: "500m"
     memory: "512Mi"
@@ -23,25 +34,21 @@ autoscaling:
   minReplicas: 2
   maxReplicas: 5
   targetCPUUtilizationPercentage: 70
-  targetMemoryUtilizationPercentage: 80
+  scaleDownStabilizationSeconds: 60
 
 probes:
   startup:
     initialDelaySeconds: 15
     periodSeconds: 5
-    failureThreshold: 10
+    failureThreshold: 20
   readiness:
-    initialDelaySeconds: 5
-    periodSeconds: 10
-    failureThreshold: 3
+    periodSeconds: 5
+    failureThreshold: 2
   liveness:
-    initialDelaySeconds: 30
-    periodSeconds: 15
+    periodSeconds: 10
     failureThreshold: 3
 
 serviceMonitor:
   enabled: true
   interval: "15s"
   scrapeTimeout: "10s"
-
-namespace: kubewatch

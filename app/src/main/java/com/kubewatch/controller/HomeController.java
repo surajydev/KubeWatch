@@ -1,5 +1,6 @@
 package com.kubewatch.controller;
 
+import com.kubewatch.service.AppInfo;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -8,20 +9,25 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.InetAddress;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
+/**
+ * Core REST API. "/" itself serves the dashboard (static/index.html); the welcome JSON lives at /api/info.
+ */
 @RestController
 public class HomeController {
 
+    private final AppInfo appInfo;
     private final Counter errorCounter;
     private final Counter requestCounter;
     private final Timer metricsTimer;
 
-    public HomeController(MeterRegistry registry) {
+    public HomeController(AppInfo appInfo, MeterRegistry registry) {
+        this.appInfo = appInfo;
         this.errorCounter = Counter.builder("kubewatch_errors_total")
                 .description("Total simulated errors")
                 .tag("type", "demo")
@@ -35,33 +41,34 @@ public class HomeController {
         this.metricsTimer = Timer.builder("kubewatch_processing_duration")
                 .description("Processing duration for metrics demo")
                 .tag("endpoint", "metrics-demo")
+                .publishPercentileHistogram()
                 .register(registry);
     }
 
-    @GetMapping("/")
-    public ResponseEntity<Map<String, Object>> home() {
+    @GetMapping("/api/info")
+    public Map<String, Object> info() {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("application", "KubeWatch");
-        response.put("version", "1.0.0");
+        response.put("version", appInfo.version());
         response.put("message", "Welcome to KubeWatch - Kubernetes Monitoring Platform");
+        response.put("hostname", appInfo.hostname());
+        response.put("endpoints", List.of(
+                "/api/health", "/api/metrics-demo", "/api/error-demo", "/api/dashboard",
+                "/actuator/health", "/actuator/prometheus"));
         response.put("timestamp", Instant.now().toString());
-        return ResponseEntity.ok(response);
+        return response;
     }
 
     @GetMapping("/api/health")
-    public ResponseEntity<Map<String, Object>> health() {
+    public Map<String, Object> health() {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", "UP");
         response.put("application", "kubewatch-app");
+        response.put("version", appInfo.version());
+        response.put("hostname", appInfo.hostname());
+        response.put("uptimeSeconds", appInfo.uptimeSeconds());
         response.put("timestamp", Instant.now().toString());
 
-        try {
-            response.put("hostname", InetAddress.getLocalHost().getHostName());
-        } catch (Exception e) {
-            response.put("hostname", "unknown");
-        }
-
-        // JVM info
         Runtime rt = Runtime.getRuntime();
         Map<String, Object> jvm = new LinkedHashMap<>();
         jvm.put("maxMemoryMB", rt.maxMemory() / (1024 * 1024));
@@ -69,12 +76,11 @@ public class HomeController {
         jvm.put("freeMemoryMB", rt.freeMemory() / (1024 * 1024));
         jvm.put("availableProcessors", rt.availableProcessors());
         response.put("jvm", jvm);
-
-        return ResponseEntity.ok(response);
+        return response;
     }
 
     @GetMapping("/api/metrics-demo")
-    public ResponseEntity<Map<String, Object>> metricsDemo() {
+    public Map<String, Object> metricsDemo() {
         return metricsTimer.record(() -> {
             requestCounter.increment();
 
@@ -89,15 +95,9 @@ public class HomeController {
             response.put("status", "processed");
             response.put("application", "kubewatch-app");
             response.put("processingNote", "Simulated workload for metrics demonstration");
+            response.put("hostname", appInfo.hostname());
             response.put("timestamp", Instant.now().toString());
-
-            try {
-                response.put("hostname", InetAddress.getLocalHost().getHostName());
-            } catch (Exception e) {
-                response.put("hostname", "unknown");
-            }
-
-            return ResponseEntity.ok(response);
+            return response;
         });
     }
 
@@ -109,8 +109,8 @@ public class HomeController {
         response.put("status", "error");
         response.put("code", 500);
         response.put("message", "Simulated server error for alerting demonstration");
+        response.put("hostname", appInfo.hostname());
         response.put("timestamp", Instant.now().toString());
-
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response);
     }
 }

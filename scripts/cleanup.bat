@@ -1,40 +1,23 @@
 @echo off
 REM ============================================================
-REM KubeWatch - Cleanup Script
+REM KubeWatch - remove everything this project installed
+REM (Leaves Minikube and other namespaces untouched.)
 REM ============================================================
+set "ROOT=%~dp0.."
 echo.
-echo ============================================================
-echo   KubeWatch - Cleanup
-echo ============================================================
-echo.
+echo [1/4] Removing monitoring config...
+kubectl delete -f "%ROOT%\monitoring\prometheus-rules.yaml" --ignore-not-found
+kubectl delete -f "%ROOT%\monitoring\servicemonitor.yaml" --ignore-not-found
+kubectl delete configmap kubewatch-grafana-dashboard -n monitoring --ignore-not-found
 
-echo [1/5] Uninstalling monitoring stack...
+echo [2/4] Uninstalling Helm releases...
 helm uninstall monitoring -n monitoring 2>nul
-echo.
-
-echo [2/5] Uninstalling kubewatch-app Helm release...
 helm uninstall kubewatch-app -n kubewatch 2>nul
-echo.
 
-echo [3/5] Deleting Kubernetes resources...
-kubectl delete -f %~dp0\..\monitoring\prometheus-rules.yaml 2>nul
-kubectl delete -f %~dp0\..\monitoring\servicemonitor.yaml 2>nul
-kubectl delete -f %~dp0\..\k8s\hpa.yaml 2>nul
-kubectl delete -f %~dp0\..\k8s\deployment.yaml 2>nul
-kubectl delete -f %~dp0\..\k8s\service.yaml 2>nul
-kubectl delete -f %~dp0\..\k8s\configmap.yaml 2>nul
-echo.
+echo [3/4] Deleting namespaces (kubewatch, monitoring)...
+kubectl delete namespace kubewatch --ignore-not-found
+kubectl delete namespace monitoring --ignore-not-found
 
-echo [4/5] Deleting namespaces...
-kubectl delete namespace kubewatch 2>nul
-kubectl delete namespace monitoring 2>nul
-echo.
-
-echo [5/5] Optionally stop Minikube...
-echo To stop Minikube, run: minikube stop
-echo To delete Minikube, run: minikube delete
-echo.
-
-echo ============================================================
-echo   Cleanup Complete
-echo ============================================================
+echo [4/4] Done. Minikube is still running.
+echo   Stop it:    minikube stop
+echo   Delete it:  minikube delete

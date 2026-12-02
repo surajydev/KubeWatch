@@ -1,43 +1,22 @@
 @echo off
+setlocal EnableExtensions
 REM ============================================================
-REM KubeWatch - Demo Script for Generating Test Traffic
+REM KubeWatch - continuous background traffic (keeps the graphs alive)
+REM Every 5s: 20 normal requests, and 1 error every 4th round (~1% errors).
+REM Requires port-forward on :8080. Press Ctrl+C to stop.
 REM ============================================================
-echo.
-echo ============================================================
-echo   KubeWatch - Generating Test Traffic
-echo ============================================================
-echo.
-echo Make sure port-forward is running for the application on port 8080.
-echo.
-
-echo --- Testing Home Endpoint ---
-curl -s http://localhost:8080/ | findstr /i "KubeWatch"
-echo.
-
-echo --- Testing Health Endpoint ---
-curl -s http://localhost:8080/api/health | findstr /i "UP"
-echo.
-
-echo --- Generating Metrics Demo Traffic (20 requests) ---
-for /L %%i in (1,1,20) do (
-    curl -s -o nul http://localhost:8080/api/metrics-demo
-    echo   Request %%i sent
+set "APP=http://localhost:8080"
+curl -s -o nul -w "%%{http_code}" "%APP%/api/health" | findstr "200" >nul || (
+    echo Application not reachable on %APP%. Run scripts\port-forward.bat first.
+    exit /b 1
 )
-echo.
-
-echo --- Generating Error Traffic (10 requests for alert testing) ---
-for /L %%i in (1,1,10) do (
-    curl -s -o nul http://localhost:8080/api/error-demo
-    echo   Error request %%i sent
-)
-echo.
-
-echo --- Checking Prometheus Metrics ---
-curl -s http://localhost:8080/actuator/prometheus | findstr /i "kubewatch"
-echo.
-
-echo ============================================================
-echo   Test Traffic Generated
-echo   Check Grafana dashboard for updated metrics.
-echo   Check Alertmanager for fired alerts.
-echo ============================================================
+echo Generating traffic against %APP% (Ctrl+C to stop)...
+set /a ROUND=0
+:loop
+set /a ROUND+=1
+curl -s -o nul -X POST "%APP%/api/traffic?count=20&kind=ok"
+set /a MOD=ROUND %% 4
+if %MOD%==0 curl -s -o nul -X POST "%APP%/api/traffic?count=1&kind=error"
+echo   round %ROUND% sent
+timeout /t 5 /nobreak >nul
+goto :loop

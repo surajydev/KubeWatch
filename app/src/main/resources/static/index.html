@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KubeWatch · Kubernetes Monitoring</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23257de0'/%3E%3Cpath d='M8 17h4l3-7 4 13 3-6h2' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+/* ---------- Tokens (light) ---------- */
+:root {
+  color-scheme: light;
+  --page: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f3f4f6;
+  --border: rgba(11, 11, 11, 0.10);
+  --ink: #191919;
+  --ink-2: #5f6368;
+  --ink-3: #8a8f98;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --accent: #257de0;
+  --accent-ink: #1b64be;
+  --series-1: #257de0;  /* requests / cpu / memory */
+  --series-2: #f47230;  /* 5xx errors */
+  --good: #0aac23;  --good-ink: #006c10;  --good-bg: #e7f6ea;
+  --warn: #fbb315;  --warn-ink: #7a5300;  --warn-bg: #fff5dc;
+  --crit: #dc3c3d;  --crit-ink: #a3201f;  --crit-bg: #fde8e8;
+  --info-bg: #e8f1fc;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --radius: 12px;
+  --mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --surface-2: #222222;
+    --border: rgba(255, 255, 255, 0.10);
+    --ink: #efefef; --ink-2: #a3a3a3; --ink-3: #7c7c7c;
+    --grid: #303030; --axis: #474747;
+    --accent: #338ced; --accent-ink: #84b9f3;
+    --series-1: #338ced; --series-2: #e76624;
+    --good-ink: #53c556; --good-bg: rgba(10, 172, 35, 0.14);
+    --warn-ink: #fbb315; --warn-bg: rgba(251, 179, 21, 0.13);
+    --crit-ink: #f07a7a; --crit-bg: rgba(220, 60, 61, 0.16);
+    --info-bg: rgba(51, 140, 237, 0.14);
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --surface-2: #222222;
+  --border: rgba(255, 255, 255, 0.10);
+  --ink: #efefef; --ink-2: #a3a3a3; --ink-3: #7c7c7c;
+  --grid: #303030; --axis: #474747;
+  --accent: #338ced; --accent-ink: #84b9f3;
+  --series-1: #338ced; --series-2: #e76624;
+  --good-ink: #53c556; --good-bg: rgba(10, 172, 35, 0.14);
+  --warn-ink: #fbb315; --warn-bg: rgba(251, 179, 21, 0.13);
+  --crit-ink: #f07a7a; --crit-bg: rgba(220, 60, 61, 0.16);
+  --info-bg: rgba(51, 140, 237, 0.14);
+  --shadow: none;
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent-ink); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { font: inherit; color: inherit; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.muted { color: var(--ink-2); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------- Top bar ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 16px;
+  padding: 10px 24px; background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 16px; letter-spacing: -0.01em; }
+.brand svg { flex: none; }
+.brand small { font-weight: 500; color: var(--ink-3); font-size: 12px; }
+.context { color: var(--ink-2); font-size: 13px; display: flex; gap: 6px; align-items: center; min-width: 0; }
+.context .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spacer { flex: 1; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2);
+}
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.live { color: var(--good-ink); background: var(--good-bg); border-color: transparent; }
+.pill.live .dot { animation: pulse 2s infinite; }
+.pill.standalone { color: var(--accent-ink); background: var(--info-bg); border-color: transparent; }
+.pill.demo { color: var(--warn-ink); background: var(--warn-bg); border-color: transparent; }
+.pill.offline { color: var(--crit-ink); background: var(--crit-bg); border-color: transparent; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .pill.live .dot { animation: none; } }
+.icon-btn {
+  width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); display: grid; place-items: center; cursor: pointer; color: var(--ink-2);
+}
+.icon-btn:hover { background: var(--surface-2); color: var(--ink); }
+.updated { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+
+/* ---------- Layout ---------- */
+main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 16px; }
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 16px 18px; min-width: 0;
+}
+.card h2 { margin: 0; font-size: 14px; font-weight: 650; letter-spacing: -0.005em; }
+.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.card-head .sub { font-size: 12px; color: var(--ink-3); }
+.grid-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+.grid-3 { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 16px; }
+@media (max-width: 1100px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+/* ---------- Banner ---------- */
+.banner {
+  display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+  border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface);
+}
+.banner .b-icon { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; font-weight: 800; }
+.banner.good .b-icon { background: var(--good); }
+.banner.warn .b-icon { background: var(--warn); color: #0b0b0b; }
+.banner.crit .b-icon { background: var(--crit); }
+.banner.info .b-icon { background: var(--accent); }
+.banner.good { background: var(--good-bg); border-color: transparent; }
+.banner.warn { background: var(--warn-bg); border-color: transparent; }
+.banner.crit { background: var(--crit-bg); border-color: transparent; }
+.banner.info { background: var(--info-bg); border-color: transparent; }
+.banner .b-title { font-weight: 650; }
+.banner .b-detail { color: var(--ink-2); font-size: 13px; }
+
+/* ---------- KPI tiles ---------- */
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1200px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.kpi .label { font-size: 12px; color: var(--ink-2); font-weight: 550; display: flex; justify-content: space-between; gap: 6px; }
+.kpi .value { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; }
+.kpi .value small { font-size: 13px; font-weight: 550; color: var(--ink-2); margin-left: 3px; letter-spacing: 0; }
+.kpi .foot { font-size: 12px; color: var(--ink-3); min-height: 18px; display: flex; align-items: center; gap: 6px; }
+.meter { height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin-top: 4px; }
+.meter > span { display: block; height: 100%; border-radius: 4px; background: var(--series-1); transition: width .4s; }
+.status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.status.good { color: var(--good-ink); } .status.good::before { background: var(--good); }
+.status.warn { color: var(--warn-ink); } .status.warn::before { background: var(--warn); }
+.status.crit { color: var(--crit-ink); } .status.crit::before { background: var(--crit); }
+
+/* ---------- Charts ---------- */
+.chart-wrap { position: relative; height: 210px; }
+.chart-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.chart-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-3); font-size: 13px; text-align: center; padding: 0 20px; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.tooltip {
+  position: absolute; pointer-events: none; z-index: 5; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none;
+}
+.tooltip .t-time { color: var(--ink-3); margin-bottom: 3px; }
+.tooltip .t-row { display: flex; align-items: center; gap: 6px; }
+.tooltip .t-row i { width: 8px; height: 8px; border-radius: 2px; }
+.tooltip .t-row b { margin-left: auto; padding-left: 10px; font-weight: 650; font-variant-numeric: tabular-nums; }
+svg text { font: 11px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* ---------- Tables / lists ---------- */
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+td { padding: 9px 10px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; vertical-align: middle; }
+tr:last-child td { border-bottom: none; }
+td.r, th.r { text-align: right; }
+.table-scroll { overflow-x: auto; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; background: var(--surface-2); color: var(--ink-2); }
+.tag.you { background: var(--info-bg); color: var(--accent-ink); }
+.alerts { display: flex; flex-direction: column; gap: 8px; }
+.alert { display: flex; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); align-items: flex-start; }
+.alert .sev { flex: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px; text-transform: uppercase; letter-spacing: .03em; }
+.sev.critical { background: var(--crit-bg); color: var(--crit-ink); }
+.sev.warning { background: var(--warn-bg); color: var(--warn-ink); }
+.sev.none, .sev.info { background: var(--info-bg); color: var(--accent-ink); }
+.alert .a-name { font-weight: 600; }
+.alert .a-desc { color: var(--ink-2); font-size: 12.5px; }
+.alert .a-meta { margin-left: auto; text-align: right; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.empty { color: var(--ink-3); font-size: 13px; padding: 18px 4px; text-align: center; }
+
+/* ---------- Controls ---------- */
+.actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.action {
+  text-align: left; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  padding: 11px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; transition: background .15s, border-color .15s;
+}
+.action:hover:not(:disabled) { background: var(--surface-2); border-color: var(--accent); }
+.action:disabled { opacity: .5; cursor: not-allowed; }
+.action b { font-weight: 650; font-size: 13.5px; }
+.action span { font-size: 12px; color: var(--ink-2); }
+.action.danger:hover:not(:disabled) { border-color: var(--crit); }
+.action.busy { border-color: var(--accent); background: var(--info-bg); }
+.log { margin: 0; padding: 0; list-style: none; max-height: 232px; overflow: auto; font-size: 12.5px; }
+.log li { padding: 7px 2px; border-bottom: 1px solid var(--border); display: flex; gap: 10px; }
+.log li:last-child { border-bottom: none; }
+.log time { color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; flex: none; padding-top: 1px; }
+.log .ok { color: var(--good-ink); } .log .err { color: var(--crit-ink); }
+.links { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.links a { display: flex; flex-direction: column; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; color: var(--ink); }
+.links a:hover { background: var(--surface-2); text-decoration: none; }
+.links a span { font-size: 11.5px; color: var(--ink-3); font-family: var(--mono); }
+.about-lead { margin: 0 0 14px; color: var(--ink-2); max-width: 980px; line-height: 1.55; }
+.about-lead b, .about li b { color: var(--ink); font-weight: 600; }
+.about-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 1000px) { .about-grid { grid-template-columns: 1fr; } }
+.about h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+.about h3 + p, .about p { margin: 0 0 12px; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
+.about ol, .about ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 13px; line-height: 1.55; }
+.about li { margin-bottom: 3px; }
+footer { max-width: 1400px; margin: 0 auto; padding: 0 24px 28px; color: var(--ink-3); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+@media (max-width: 760px) { .context, .updated { display: none; } main { padding: 14px; } .topbar { padding: 10px 14px; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#257de0"/><path d="M8 17h4l3-7 4 13 3-6h2" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    KubeWatch <small id="version">v—</small>
+  </div>
+  <div class="context">namespace <span class="mono" id="ctx-ns">kubewatch</span> · served by <span class="mono" id="ctx-pod">—</span></div>
+  <div class="spacer"></div>
+  <span class="updated" id="updated">connecting…</span>
+  <span class="pill" id="mode-pill"><span class="dot"></span><span id="mode-text">Connecting</span></span>
+  <button class="icon-btn" id="theme-btn" title="Toggle light / dark" aria-label="Toggle light or dark theme">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+  </button>
+</header>
+
+<main>
+  <section class="banner info" id="banner" role="status" aria-live="polite">
+    <div class="b-icon" id="banner-icon">i</div>
+    <div><div class="b-title" id="banner-title">Connecting to KubeWatch…</div><div class="b-detail" id="banner-detail">Fetching /api/dashboard</div></div>
+  </section>
+
+  <section class="card about" id="about" hidden aria-label="About this project">
+    <div class="card-head"><h2>About KubeWatch</h2><span class="sub">INT334 · Enterprise Application Automation</span></div>
+    <p class="about-lead">KubeWatch is a <b>Kubernetes monitoring and alerting platform</b>. A Spring Boot service runs as several pods on Kubernetes; the platform watches its health, traffic, errors, latency and resource usage, raises alerts when something goes wrong, and lets Kubernetes heal, scale and update it automatically. This page is that system's live dashboard — shown here with <b>simulated data</b> because no cluster is attached.</p>
+    <div class="about-grid">
+      <div><h3>How it works</h3>
+        <ol>
+          <li><b>Spring Boot + Micrometer</b> expose metrics at <span class="mono">/actuator/prometheus</span>.</li>
+          <li><b>Prometheus</b> discovers the pods via a ServiceMonitor and scrapes them every 15 s.</li>
+          <li><b>Grafana</b> and this dashboard query Prometheus with PromQL.</li>
+          <li><b>10 alert rules</b> fire into <b>Alertmanager</b>, which notifies the app's webhook.</li>
+          <li>An <b>HPA</b> scales 2–5 pods on CPU; probes restart or isolate unhealthy pods.</li>
+        </ol></div>
+      <div><h3>What the live demo shows</h3>
+        <ul>
+          <li>Load balancing across pods through a Kubernetes Service</li>
+          <li>Error injection → alert pending → firing → delivered</li>
+          <li>CPU load → automatic scale-out</li>
+          <li>Self-healing after a pod is deleted or its liveness probe fails</li>
+          <li>Zero-downtime rolling update and rollback</li>
+        </ul></div>
+      <div><h3>Tech stack</h3>
+        <p>Java 21 · Spring Boot 3.2 · Docker · Kubernetes (Minikube) · Helm · Prometheus · Grafana · Alertmanager</p>
+        <h3>Run it yourself</h3>
+        <p>Source code, architecture and step-by-step guide:<br><a href="https://github.com/surajydev/KubeWatch" target="_blank" rel="noopener">github.com/surajydev/KubeWatch</a><br>
+        Then <span class="mono">scripts\setup.bat</span> → <span class="mono">scripts\port-forward.bat</span> → open <span class="mono">localhost:8080</span>.</p></div>
+    </div>
+  </section>
+
+  <section class="kpis" aria-label="Key metrics">
+    <div class="card kpi"><div class="label">Availability</div><div class="value" id="k-avail">—</div><div class="foot" id="k-avail-f"></div></div>
+    <div class="card kpi"><div class="label">Ready pods</div><div class="value" id="k-pods">—</div><div class="foot" id="k-pods-f"></div></div>
+    <div class="card kpi"><div class="label">Request rate</div><div class="value" id="k-rps">—</div><div class="foot" id="k-rps-f"></div></div>
+    <div class="card kpi"><div class="label">Error rate (5xx)</div><div class="value" id="k-err">—</div><div class="foot" id="k-err-f"></div></div>
+    <div class="card kpi"><div class="label">Latency</div><div class="value" id="k-lat">—</div><div class="foot" id="k-lat-f"></div></div>
+    <div class="card kpi"><div class="label">CPU vs limit</div><div class="value" id="k-cpu">—</div><div class="meter"><span id="k-cpu-m" style="width:0"></span></div><div class="foot" id="k-cpu-f"></div></div>
+  </section>
+
+  <section class="grid-3" aria-label="Charts">
+    <div class="card">
+      <div class="card-head"><h2>HTTP traffic</h2>
+        <div class="legend"><span><i style="background:var(--series-1)"></i>Requests/s</span><span><i style="background:var(--series-2)"></i>5xx/s</span></div></div>
+      <div class="chart-wrap" id="chart-traffic"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>CPU usage</h2><span class="sub" id="cpu-sub">all replicas, cores</span></div>
+      <div class="chart-wrap" id="chart-cpu"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Memory working set</h2><span class="sub" id="mem-sub">all replicas</span></div>
+      <div class="chart-wrap" id="chart-mem"></div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-head"><h2>Pods</h2><span class="sub" id="pods-sub"></span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Pod</th><th>Status</th><th class="r">CPU</th><th class="r">Memory</th><th class="r">Req/s</th><th class="r">Restarts</th><th class="r">Age</th><th>Image</th></tr></thead>
+          <tbody id="pods-body"><tr><td colspan="8" class="empty">Waiting for data…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Active alerts</h2><span class="sub" id="alerts-sub">from Prometheus</span></div>
+      <div class="alerts" id="alerts"><div class="empty">Waiting for data…</div></div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-head"><h2>Demo scenarios</h2><span class="sub">each action is logged on the right</span></div>
+      <div class="actions">
+        <button class="action" data-action="traffic"><b>Send traffic</b><span>Through the Service, load-balanced across pods</span></button>
+        <button class="action" data-action="errors"><b>Inject 5xx errors</b><span>90 failing requests over 90 s → error-rate alert</span></button>
+        <button class="action" data-action="load"><b>CPU load (4 min)</b><span>Burns CPU on one pod → HPA scales out</span></button>
+        <button class="action danger" data-action="readiness"><b>Fail readiness (45s)</b><span>Pod leaves the Service, then recovers</span></button>
+        <button class="action danger" data-action="liveness"><b>Fail liveness</b><span>Probe fails → kubelet restarts container</span></button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Activity</h2><span class="sub">results of demo actions</span></div>
+      <ul class="log" id="log"><li class="muted">No actions yet.</li></ul>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Monitoring stack</h2><span class="sub">run scripts\port-forward.bat first</span></div>
+    <div class="links">
+      <a href="http://localhost:3000" target="_blank" rel="noopener">Grafana<span>:3000 · admin / kubewatch-admin</span></a>
+      <a href="http://localhost:9090/targets" target="_blank" rel="noopener">Prometheus targets<span>:9090/targets</span></a>
+      <a href="http://localhost:9090/alerts" target="_blank" rel="noopener">Prometheus alerts<span>:9090/alerts</span></a>
+      <a href="http://localhost:9093" target="_blank" rel="noopener">Alertmanager<span>:9093</span></a>
+      <a href="actuator/prometheus" target="_blank" rel="noopener" data-app-link>Raw metrics<span>/actuator/prometheus</span></a>
+      <a href="actuator/health" target="_blank" rel="noopener" data-app-link>Health probes<span>/actuator/health</span></a>
+      <a href="api/info" target="_blank" rel="noopener" data-app-link>API info<span>/api/info</span></a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span id="f-stack">Spring Boot · Java</span>
+  <span id="f-uptime"></span>
+  <span>Refreshes every 5 s</span>
+  <span>INT334 · Enterprise Application Automation</span>
+</footer>
+
+<script>
+(() => {
+  'use strict';
+
+  const POLL_MS = 5000;
+  const STANDALONE_POINTS = 120;           // client-side history when Prometheus is absent
+  const forceDemo = new URLSearchParams(location.search).has('demo');
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    mode: 'connecting',     // connecting | cluster | standalone | demo | offline
+    everConnected: false,
+    data: null,
+    history: { t: [], requests: [], errors: [], rps: [], eps: [], cpu: [], mem: [] },
+  };
+
+  // ---------------------------------------------------------------- formatting
+  const isNum = (v) => typeof v === 'number' && isFinite(v);
+  const fmt = {
+    rate: (v) => !isNum(v) ? '—' : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2),
+    pct: (v) => !isNum(v) ? '—' : (v * 100 >= 10 ? (v * 100).toFixed(0) : (v * 100).toFixed(1)) + '%',
+    ms: (s) => !isNum(s) ? '—' : s * 1000 >= 100 ? (s * 1000).toFixed(0) : (s * 1000).toFixed(1),
+    cores: (v) => !isNum(v) ? '—' : v < 1 ? (v * 1000).toFixed(0) + 'm' : v.toFixed(2),
+    bytes: (b) => {
+      if (!isNum(b)) return '—';
+      if (b >= 1024 ** 3) return (b / 1024 ** 3).toFixed(2) + ' GiB';
+      return (b / 1024 ** 2).toFixed(0) + ' MiB';
+    },
+    age: (iso) => {
+      if (!iso) return '—';
+      const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+      if (s < 60) return Math.floor(s) + 's';
+      if (s < 3600) return Math.floor(s / 60) + 'm';
+      if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+      return Math.floor(s / 86400) + 'd';
+    },
+    dur: (sec) => {
+      if (!isNum(sec)) return '';
+      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+      return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${Math.floor(sec % 60)}s`;
+    },
+    time: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    timeSec: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const setText = (id, html) => { $(id).innerHTML = html; };
+
+  // ---------------------------------------------------------------- theme
+  const savedTheme = localStorage.getItem('kw-theme');
+  if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  $('theme-btn').addEventListener('click', () => {
+    const dark = getComputedStyle(document.documentElement).colorScheme.includes('dark');
+    const next = dark ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('kw-theme', next);
+    if (state.data) renderCharts(state.data);
+  });
+
+  // ---------------------------------------------------------------- charts
+  const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  function niceMax(v) {
+    if (!isNum(v) || v <= 0) return 1;
+    const exp = Math.pow(10, Math.floor(Math.log10(v)));
+    const f = v / exp;
+    const nf = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+    return nf * exp;
+  }
+
+  /**
+   * Line chart with recessive grid, optional dashed reference line (e.g. a limit),
+   * end-of-line value labels and a crosshair tooltip.
+   * series: [{ name, color, points: [[epochSec, value], ...] }]
+   */
+  function lineChart(el, { series, format, reference, empty }) {
+    el.innerHTML = '';
+    const pts = series.flatMap((s) => s.points);
+    if (!pts.length) {
+      el.innerHTML = `<div class="chart-empty">${esc(empty || 'No data yet')}</div>`;
+      return;
+    }
+    const W = Math.max(el.clientWidth, 240), H = el.clientHeight || 210;
+    const m = { l: 46, r: 58, t: 10, b: 24 };
+    const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    const t0 = Math.min(...pts.map((p) => p[0])), t1 = Math.max(...pts.map((p) => p[0]));
+    let vmax = Math.max(...pts.map((p) => p[1]), reference && isNum(reference.value) ? reference.value : 0);
+    vmax = niceMax(vmax * 1.08);
+    const x = (t) => m.l + (t1 === t0 ? iw : ((t - t0) / (t1 - t0)) * iw);
+    const y = (v) => m.t + ih - (v / vmax) * ih;
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('role', 'img');
+    const last = series.map((s) => s.points.length ? `${s.name} ${format(s.points[s.points.length - 1][1])}` : '').filter(Boolean).join(', ');
+    svg.setAttribute('aria-label', `Chart, latest values: ${last}`);
+    let html = '';
+    const grid = cssVar('--grid'), axis = cssVar('--axis');
+    for (let i = 0; i <= 4; i++) {
+      const v = (vmax / 4) * i, yy = y(v);
+      html += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="${i === 0 ? axis : grid}" stroke-width="1"/>`;
+      html += `<text x="${m.l - 8}" y="${yy + 4}" text-anchor="end">${esc(format(v, true))}</text>`;
+    }
+    const ticks = Math.min(5, Math.max(2, Math.floor(iw / 110)));
+    for (let i = 0; i <= ticks; i++) {
+      const t = t0 + ((t1 - t0) / ticks) * i;
+      html += `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === ticks ? 'end' : 'middle'}">${fmt.time(t)}</text>`;
+    }
+    if (reference && isNum(reference.value)) {
+      const yy = y(reference.value);
+      html += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="${cssVar('--ink-3')}" stroke-dasharray="4 4" stroke-width="1"/>`;
+      html += `<text x="${W - m.r + 6}" y="${yy + 4}">${esc(reference.label)}</text>`;
+    }
+    const labelYs = [];
+    series.forEach((s) => {
+      if (!s.points.length) return;
+      const color = cssVar(s.color);
+      const d = s.points.map((p, i) => `${i ? 'L' : 'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('');
+      if (series.length === 1) {
+        const area = `${d}L${x(s.points[s.points.length - 1][0]).toFixed(1)},${y(0)}L${x(s.points[0][0]).toFixed(1)},${y(0)}Z`;
+        html += `<path d="${area}" fill="${color}" opacity="0.10"/>`;
+      }
+      html += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      const lp = s.points[s.points.length - 1];
+      let ly = y(lp[1]) + 4;
+      for (const other of labelYs) if (Math.abs(other - ly) < 13) ly = other + (ly >= other ? 13 : -13);
+      labelYs.push(ly);
+      html += `<circle cx="${x(lp[0])}" cy="${y(lp[1])}" r="3.5" fill="${color}" stroke="${cssVar('--surface')}" stroke-width="2"/>`;
+      html += `<text x="${W - m.r + 6}" y="${ly}" style="fill:var(--ink-2);font-weight:600">${esc(format(lp[1]))}</text>`;
+    });
+    html += `<g class="hover" style="display:none"><line class="hl" y1="${m.t}" y2="${m.t + ih}" stroke="${axis}" stroke-width="1"/></g>`;
+    html += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" class="hit"/>`;
+    svg.innerHTML = html;
+    el.appendChild(svg);
+
+    // Crosshair + tooltip
+    const tip = document.createElement('div');
+    tip.className = 'tooltip';
+    el.appendChild(tip);
+    const hoverG = svg.querySelector('.hover'), hl = svg.querySelector('.hl');
+    const dots = series.map((s) => {
+      const c = document.createElementNS(NS, 'circle');
+      c.setAttribute('r', '4.5'); c.setAttribute('fill', cssVar(s.color));
+      c.setAttribute('stroke', cssVar('--surface')); c.setAttribute('stroke-width', '2');
+      hoverG.appendChild(c); return c;
+    });
+    const hit = svg.querySelector('.hit');
+    const nearest = (arr, t) => {
+      let lo = 0, hi = arr.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (arr[mid][0] < t) lo = mid; else hi = mid; }
+      return Math.abs(arr[lo][0] - t) <= Math.abs(arr[hi][0] - t) ? arr[lo] : arr[hi];
+    };
+    hit.addEventListener('mousemove', (ev) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((ev.clientX - r.left) / r.width) * W;
+      const t = t0 + ((px - m.l) / iw) * (t1 - t0);
+      const ref = series.find((s) => s.points.length);
+      const p0 = nearest(ref.points, t);
+      hoverG.style.display = '';
+      hl.setAttribute('x1', x(p0[0])); hl.setAttribute('x2', x(p0[0]));
+      let rows = '';
+      series.forEach((s, i) => {
+        if (!s.points.length) { dots[i].style.display = 'none'; return; }
+        const p = nearest(s.points, p0[0]);
+        dots[i].style.display = '';
+        dots[i].setAttribute('cx', x(p[0])); dots[i].setAttribute('cy', y(p[1]));
+        rows += `<div class="t-row"><i style="background:${cssVar(s.color)}"></i>${esc(s.name)}<b>${esc(format(p[1]))}</b></div>`;
+      });
+      tip.innerHTML = `<div class="t-time">${fmt.timeSec(p0[0])}</div>${rows}`;
+      tip.style.display = 'block';
+      const cx = (x(p0[0]) / W) * r.width;
+      const tw = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(cx + 12, 0), r.width - tw) + 'px';
+      if (cx + 12 + tw > r.width) tip.style.left = Math.max(cx - tw - 12, 0) + 'px';
+      tip.style.top = '6px';
+    });
+    hit.addEventListener('mouseleave', () => { hoverG.style.display = 'none'; tip.style.display = 'none'; });
+  }
+
+  // ---------------------------------------------------------------- data
+  async function fetchDashboard() {
+    if (forceDemo || location.protocol === 'file:') throw new Error('demo');
+    const res = await fetch('api/dashboard', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    if (!json || !json.app) throw new Error('not a KubeWatch backend');
+    return json;
+  }
+
+  function pushHistory(d) {
+    // Standalone mode: derive rates from successive cumulative counters of this instance.
+    const h = state.history, now = Date.now() / 1000, L = d.local;
+    if (h.t.length) {
+      const dt = now - h.t[h.t.length - 1];
+      const dr = Math.max(0, L.requests - h.requests[h.requests.length - 1]);
+      const de = Math.max(0, L.errors - h.errors[h.errors.length - 1]);
+      h.rps.push([now, dt > 0 ? dr / dt : 0]);
+      h.eps.push([now, dt > 0 ? de / dt : 0]);
+    }
+    h.t.push(now); h.requests.push(L.requests); h.errors.push(L.errors);
+    if (isNum(L.processCpu)) h.cpu.push([now, L.processCpu]);
+    h.mem.push([now, L.heapUsedBytes]);
+    for (const k of Object.keys(h)) if (h[k].length > STANDALONE_POINTS) h[k].splice(0, h[k].length - STANDALONE_POINTS);
+  }
+
+  // Simulated data for the hosted preview (no backend). Clearly labelled as demo mode in the UI.
+  function demoData() {
+    const now = Date.now() / 1000, start = now - 1800;
+    const wave = (t, base, amp, period, phase = 0) => base + amp * Math.sin((t / period) * 2 * Math.PI + phase);
+    const pts = (fn) => { const a = []; for (let t = start; t <= now; t += 30) a.push([t, Math.max(0, fn(t))]); return a; };
+    const req = pts((t) => wave(t, 6, 3, 900) + (t > now - 420 && t < now - 180 ? 9 : 0));
+    const err = pts((t) => (t > now - 420 && t < now - 180 ? 2.1 : 0.02));
+    const cpu = pts((t) => wave(t, 0.09, 0.03, 700, 1) + (t > now - 420 && t < now - 180 ? 0.35 : 0));
+    const mem = pts((t) => wave(t, 520e6, 25e6, 1100, 2));
+    const created = new Date((now - 7400) * 1000).toISOString();
+    return {
+      mode: 'demo',
+      app: { version: '1.0.0', hostname: 'kubewatch-app-7c9f6d8b5-x2k4p', namespace: 'kubewatch', uptimeSeconds: 7400, springBootVersion: '3.2.5', javaVersion: '21' },
+      local: {},
+      cluster: {
+        targetsUp: 2, targetsTotal: 2, requestRate: req[req.length - 1][1], errorRate: 0.004, p95LatencySeconds: 0.091,
+        cpuCores: cpu[cpu.length - 1][1], cpuLimitCores: 1, memoryBytes: mem[mem.length - 1][1], memoryLimitBytes: 1073741824,
+        alertNotifications: 3, hpa: { current: 2, desired: 2, min: 2, max: 5 },
+        pods: [
+          { name: 'kubewatch-app-7c9f6d8b5-x2k4p', phase: 'Running', ready: true, cpuCores: 0.048, memoryBytes: 263e6, restarts: 0, requestRate: 3.1, createdAt: created, image: 'kubewatch-app:1.0.0' },
+          { name: 'kubewatch-app-7c9f6d8b5-q8mzt', phase: 'Running', ready: true, cpuCores: 0.044, memoryBytes: 257e6, restarts: 1, requestRate: 2.9, createdAt: created, image: 'kubewatch-app:1.0.0' },
+        ],
+        series: { requestRate: req, errorRate: err, cpuCores: cpu, memoryBytes: mem },
+      },
+      alerts: [{ name: 'KubeWatchAppHighErrorRate', state: 'firing', severity: 'warning', summary: 'High HTTP 5xx error rate on KubeWatch', description: 'Example alert shown in demo mode', activeAt: new Date((now - 240) * 1000).toISOString(), kubewatch: true }],
+    };
+  }
+
+  async function refresh() {
+    let d;
+    try {
+      d = await fetchDashboard();
+      state.everConnected = true;
+      state.mode = d.mode === 'cluster' ? 'cluster' : 'standalone';
+      if (state.mode === 'standalone') pushHistory(d);
+    } catch (e) {
+      if (state.everConnected) {
+        state.mode = 'offline';
+        renderModeOnly();
+        return;
+      }
+      d = demoData();
+      state.mode = 'demo';
+    }
+    state.data = d;
+    render(d);
+  }
+
+  // ---------------------------------------------------------------- rendering
+  function renderModeOnly() {
+    const pill = $('mode-pill');
+    const modes = {
+      connecting: ['', 'Connecting'],
+      cluster: ['live', 'Live · cluster'],
+      standalone: ['standalone', 'Live · this instance'],
+      demo: ['demo', 'Demo mode · simulated'],
+      offline: ['offline', 'Connection lost'],
+    };
+    const [cls, text] = modes[state.mode];
+    pill.className = 'pill ' + cls;
+    $('mode-text').textContent = text;
+    if (state.mode === 'offline') {
+      banner('crit', '!', 'Lost connection to the KubeWatch API',
+        'Retrying every 5 s. If you use port-forward, the pod behind it may have restarted — scripts\\port-forward.bat reconnects automatically.');
+      $('updated').textContent = 'last update ' + ($('updated').dataset.at || '—');
+    }
+    document.querySelectorAll('.action').forEach((b) => { b.disabled = state.mode === 'demo' || state.mode === 'offline'; });
+  }
+
+  function banner(kind, icon, title, detail) {
+    $('banner').className = 'banner ' + kind;
+    $('banner-icon').textContent = icon;
+    $('banner-title').textContent = title;
+    $('banner-detail').textContent = detail;
+  }
+
+  function render(d) {
+    renderModeOnly();
+    const app = d.app || {}, c = d.cluster, L = d.local || {};
+    $('version').textContent = 'v' + (app.version || '—');
+    $('ctx-ns').textContent = app.namespace || '—';
+    $('ctx-pod').textContent = app.hostname || '—';
+    const at = new Date().toLocaleTimeString();
+    $('updated').dataset.at = at;
+    $('updated').textContent = 'updated ' + at;
+    setText('f-stack', `Spring Boot ${esc(app.springBootVersion || '?')} · Java ${esc(app.javaVersion || '?')}`);
+    setText('f-uptime', `Instance uptime ${esc(fmt.dur(app.uptimeSeconds))}`);
+    document.querySelectorAll('[data-app-link]').forEach((a) => { a.style.display = state.mode === 'demo' ? 'none' : ''; });
+    $('about').hidden = state.mode !== 'demo';   // explain the project to visitors of the hosted preview
+
+    const firing = (d.alerts || []).filter((a) => a.state === 'firing');
+    const crit = firing.filter((a) => a.severity === 'critical');
+
+    if (c) {
+      // ---- cluster view (Prometheus)
+      const up = c.targetsUp ?? 0, total = c.targetsTotal ?? 0;
+      const pods = c.pods || [];
+      const appPods = pods.filter((p) => p.phase !== 'Succeeded');
+      const ready = appPods.filter((p) => p.ready).length;
+      setText('k-avail', total ? `${up}<small>/ ${total} up</small>` : '0<small>targets</small>');
+      setText('k-avail-f', total && up === total ? '<span class="status good">All targets scraped</span>'
+        : up > 0 ? '<span class="status warn">Some targets down</span>' : '<span class="status crit">No healthy target</span>');
+      setText('k-pods', `${ready}<small>/ ${appPods.length}</small>`);
+      const h = c.hpa || {};
+      setText('k-pods-f', isNum(h.min) ? `HPA ${h.min}–${h.max} · desired ${h.desired ?? '—'}` : 'HPA not reporting');
+      setText('k-rps', `${fmt.rate(c.requestRate)}<small>req/s</small>`);
+      setText('k-rps-f', 'app traffic, excl. probes');
+      const er = c.errorRate;
+      setText('k-err', isNum(er) ? fmt.pct(er) : '—');
+      setText('k-err-f', !isNum(er) ? 'no traffic in last minute'
+        : er > 0.1 ? '<span class="status crit">Above 10% alert threshold</span>'
+        : er > 0.01 ? '<span class="status warn">Elevated</span>' : '<span class="status good">Normal</span>');
+      setText('k-lat', isNum(c.p95LatencySeconds) ? `${fmt.ms(c.p95LatencySeconds)}<small>ms</small>` : '—');
+      setText('k-lat-f', 'p95, last 5 min');
+      const cpuFrac = isNum(c.cpuCores) && c.cpuLimitCores ? c.cpuCores / c.cpuLimitCores : null;
+      setText('k-cpu', isNum(cpuFrac) ? fmt.pct(cpuFrac) : '—');
+      $('k-cpu-m').style.width = isNum(cpuFrac) ? Math.min(100, cpuFrac * 100) + '%' : '0';
+      setText('k-cpu-f', `${fmt.cores(c.cpuCores)} of ${fmt.cores(c.cpuLimitCores)} · mem ${fmt.bytes(c.memoryBytes)}`);
+
+      renderPods(appPods, app.hostname);
+      $('pods-sub').textContent = `${appPods.length} in namespace ${app.namespace || 'kubewatch'}`;
+      $('alerts-sub').textContent = isNum(c.alertNotifications) && c.alertNotifications > 0
+        ? `${Math.round(c.alertNotifications)} notifications delivered to app webhook` : 'from Prometheus';
+
+      if (up === 0 && total > 0) banner('crit', '!', 'Application down', 'Prometheus cannot scrape any kubewatch-app target.');
+      else if (crit.length) banner('crit', '!', `${crit.length} critical alert${crit.length > 1 ? 's' : ''} firing`, crit.map((a) => a.name).join(', '));
+      else if (firing.length) banner('warn', '!', `Degraded · ${firing.length} alert${firing.length > 1 ? 's' : ''} firing`, firing.map((a) => a.name).join(', '));
+      else if (ready < appPods.length) banner('warn', '!', 'Some pods are not ready', `${appPods.length - ready} pod(s) starting, restarting or refusing traffic.`);
+      else banner('good', '✓', 'All systems operational',
+        `${ready} ready pod${ready === 1 ? '' : 's'}, ${up}/${total} Prometheus targets up, no alerts firing.` + (state.mode === 'demo' ? ' (simulated data)' : ''));
+      if (state.mode === 'demo') banner('warn', 'i', 'Demo mode — simulated data',
+        'No KubeWatch backend is reachable from this page. Run the project on Kubernetes and open http://localhost:8080 for live metrics.');
+    } else {
+      // ---- standalone view (this instance only)
+      const hist = state.history;
+      const rps = hist.rps.length ? hist.rps[hist.rps.length - 1][1] : null;
+      setText('k-avail', '1<small>instance</small>');
+      setText('k-avail-f', '<span class="status good">This instance is up</span>');
+      setText('k-pods', '—');
+      setText('k-pods-f', 'needs Prometheus');
+      setText('k-rps', `${fmt.rate(rps)}<small>req/s</small>`);
+      setText('k-rps-f', `${L.requests ?? 0} requests total`);
+      setText('k-err', L.requests ? fmt.pct(L.errors / L.requests) : '—');
+      setText('k-err-f', `${L.errors ?? 0} errors total (since start)`);
+      setText('k-lat', isNum(L.avgLatencyMs) ? `${L.avgLatencyMs.toFixed(1)}<small>ms</small>` : '—');
+      setText('k-lat-f', 'average, since start');
+      setText('k-cpu', isNum(L.processCpu) ? fmt.pct(L.processCpu) : '—');
+      $('k-cpu-m').style.width = isNum(L.processCpu) ? Math.min(100, L.processCpu * 100) + '%' : '0';
+      setText('k-cpu-f', `JVM process CPU · heap ${fmt.bytes(L.heapUsedBytes)} / ${fmt.bytes(L.heapMaxBytes)}`);
+      renderPods([{ name: app.hostname, phase: 'Running', ready: true, restarts: null, requestRate: rps,
+        cpuCores: null, memoryBytes: L.heapUsedBytes, createdAt: new Date(Date.now() - (app.uptimeSeconds || 0) * 1000).toISOString(), image: 'local' }], app.hostname);
+      $('pods-sub').textContent = 'this instance only (memory = JVM heap)';
+      $('alerts-sub').textContent = 'needs Prometheus';
+      banner('info', 'i', 'Prometheus not reachable — showing this instance only',
+        'Cluster-wide pods, CPU, memory and alerts appear once the monitoring stack is installed (PROMETHEUS_URL).');
+    }
+    renderAlerts(d.alerts || [], !!c);
+    renderCharts(d);
+  }
+
+  function renderPods(pods, servingPod) {
+    if (!pods.length) { setText('pods-body', '<tr><td colspan="8" class="empty">No pods found in the namespace</td></tr>'); return; }
+    setText('pods-body', pods.map((p) => {
+      const st = p.phase !== 'Running' ? `<span class="status warn">${esc(p.phase)}</span>`
+        : p.ready ? '<span class="status good">Ready</span>' : '<span class="status crit">Not ready</span>';
+      const restarts = isNum(p.restarts) ? Math.round(p.restarts) : '—';
+      const img = p.image ? String(p.image).split('/').pop() : '—';
+      return `<tr>
+        <td><span class="mono">${esc(p.name)}</span> ${p.name === servingPod ? '<span class="tag you" title="This pod served the dashboard request">you</span>' : ''}</td>
+        <td>${st}</td>
+        <td class="r">${fmt.cores(p.cpuCores)}</td>
+        <td class="r">${fmt.bytes(p.memoryBytes)}</td>
+        <td class="r">${fmt.rate(p.requestRate)}</td>
+        <td class="r">${restarts !== '—' && restarts > 0 ? `<span class="status warn">${restarts}</span>` : restarts}</td>
+        <td class="r">${fmt.age(p.createdAt)}</td>
+        <td><span class="tag">${esc(img)}</span></td></tr>`;
+    }).join(''));
+  }
+
+  function renderAlerts(alerts, haveCluster) {
+    if (!haveCluster && state.mode !== 'demo') { setText('alerts', '<div class="empty">Alert state comes from Prometheus, which is not reachable.</div>'); return; }
+    if (!alerts.length) { setText('alerts', '<div class="empty"><span class="status good">No alerts pending or firing</span></div>'); return; }
+    setText('alerts', alerts.slice(0, 8).map((a) => `
+      <div class="alert">
+        <span class="sev ${esc(a.severity)}">${esc(a.severity)}</span>
+        <div><div class="a-name">${esc(a.name)}</div><div class="a-desc">${esc(a.summary || a.description)}${a.pod ? ` · <span class="mono">${esc(a.pod)}</span>` : ''}</div></div>
+        <div class="a-meta">${a.state === 'firing' ? '<span class="status crit">Firing</span>' : '<span class="status warn">Pending</span>'}<br>${esc(fmt.age(a.activeAt))}</div>
+      </div>`).join('') + (alerts.length > 8 ? `<div class="empty">+${alerts.length - 8} more in Prometheus</div>` : ''));
+  }
+
+  // Memory is plotted in MiB so the axis gets round ticks (250 / 500 / 1000 MiB) instead of byte-based ones.
+  const MiB = 1024 * 1024;
+  const toMiB = (pts) => pts.map((p) => [p[0], p[1] / MiB]);
+  const fmtMiB = (v, axis) => !isNum(v) ? '—' : (axis || v < 1024) ? Math.round(v) + ' MiB' : (v / 1024).toFixed(2) + ' GiB';
+
+  function renderCharts(d) {
+    const c = d.cluster;
+    const rateFmt = (v, axis) => axis ? fmt.rate(v) : fmt.rate(v) + '/s';
+    if (c && c.series) {
+      const s = c.series;
+      lineChart($('chart-traffic'), {
+        series: [{ name: 'Requests/s', color: '--series-1', points: s.requestRate || [] },
+                 { name: '5xx/s', color: '--series-2', points: s.errorRate || [] }],
+        format: rateFmt, empty: 'No application traffic yet — use “Send traffic”.',
+      });
+      lineChart($('chart-cpu'), {
+        series: [{ name: 'CPU', color: '--series-1', points: s.cpuCores || [] }],
+        format: (v) => fmt.cores(v), reference: { value: c.cpuLimitCores, label: 'limit' },
+        empty: 'Waiting for cAdvisor CPU samples…',
+      });
+      lineChart($('chart-mem'), {
+        series: [{ name: 'Memory', color: '--series-1', points: toMiB(s.memoryBytes || []) }],
+        format: fmtMiB, reference: { value: isNum(c.memoryLimitBytes) ? c.memoryLimitBytes / MiB : null, label: 'limit' },
+        empty: 'Waiting for memory samples…',
+      });
+      $('cpu-sub').textContent = 'all replicas · last 30 min';
+      $('mem-sub').textContent = 'all replicas · last 30 min';
+    } else {
+      const h = state.history;
+      lineChart($('chart-traffic'), {
+        series: [{ name: 'Requests/s', color: '--series-1', points: h.rps }, { name: '5xx/s', color: '--series-2', points: h.eps }],
+        format: rateFmt, empty: 'Collecting samples…',
+      });
+      lineChart($('chart-cpu'), { series: [{ name: 'CPU', color: '--series-1', points: h.cpu }], format: (v) => fmt.pct(v), empty: 'Collecting samples…' });
+      lineChart($('chart-mem'), { series: [{ name: 'Heap', color: '--series-1', points: toMiB(h.mem) }], format: fmtMiB, empty: 'Collecting samples…' });
+      $('cpu-sub').textContent = 'this JVM process';
+      $('mem-sub').textContent = 'JVM heap, this instance';
+    }
+  }
+
+  let resizeTimer;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state.data && renderCharts(state.data), 150); });
+
+  // ---------------------------------------------------------------- demo actions
+  function log(html, cls) {
+    const ul = $('log');
+    if (ul.firstElementChild && ul.firstElementChild.classList.contains('muted')) ul.innerHTML = '';
+    const li = document.createElement('li');
+    li.innerHTML = `<time>${new Date().toLocaleTimeString()}</time><span class="${cls || ''}">${html}</span>`;
+    ul.prepend(li);
+  }
+
+  async function post(url) {
+    const res = await fetch(url, { method: 'POST' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok && res.status !== 202) throw new Error(body.message || 'HTTP ' + res.status);
+    return body;
+  }
+
+  const distribution = (m) => Object.entries(m || {}).map(([pod, n]) => `<span class="mono">${esc(pod.slice(-11))}</span>: ${n}`).join(' · ');
+
+  const actions = {
+    async traffic() {
+      // Burst: shows the load-balancing split. Spread: keeps a steady rate so the graphs move
+      // (Prometheus rate() needs the counter to rise across several scrapes).
+      const r = await post('api/traffic?count=100&kind=ok');
+      log(`Sent ${r.requests} requests in ${r.durationMs} ms → ${distribution(r.servedByPod)}`, 'ok');
+      await post('api/traffic?count=240&kind=ok&seconds=120');
+      log('Plus 240 requests spread over the next 2 min — watch the HTTP traffic chart.', 'ok');
+    },
+    async errors() {
+      await post('api/traffic?count=90&kind=error&seconds=90');
+      log('Injecting 90 HTTP 500 responses over 90 s. KubeWatchAppHighErrorRate goes pending within ~30 s and fires after 2 min.', 'ok');
+    },
+    async load() {
+      const r = await post('api/load?seconds=240&threads=2');
+      log(`CPU load started on <span class="mono">${esc(r.pod)}</span> for 4 min. The HPA adds a pod after ~2 min (metrics-server delay + 60 s stabilisation). Watch: <span class="mono">kubectl get hpa -n kubewatch -w</span>`, 'ok');
+    },
+    async readiness() {
+      const r = await post('api/chaos/readiness?seconds=45');
+      log(`<span class="mono">${esc(r.pod)}</span> refuses traffic for 45 s — it turns Not ready and leaves the Service endpoints.`, 'ok');
+    },
+    async liveness() {
+      if (!confirm('Break the liveness probe of the pod serving this page?\n\nKubernetes will restart its container in about 30 seconds. The page may briefly lose connection while port-forward reconnects.')) return 'cancelled';
+      const r = await post('api/chaos/liveness');
+      log(`Liveness BROKEN on <span class="mono">${esc(r.pod)}</span>. kubelet restarts the container after 3 failed probes (~30 s); its restart count increases.`, 'ok');
+    },
+  };
+
+  document.querySelectorAll('.action').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const name = btn.dataset.action;
+      btn.classList.add('busy'); btn.disabled = true;
+      try { await actions[name](); setTimeout(refresh, 800); }
+      catch (e) { log(`${esc(btn.querySelector('b').textContent)} failed: ${esc(e.message)}`, 'err'); }
+      finally { btn.classList.remove('busy'); btn.disabled = state.mode === 'demo' || state.mode === 'offline'; }
+    });
+  });
+
+  // ---------------------------------------------------------------- start
+  refresh();
+  setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+})();
+</script>
+</body>
+</html>

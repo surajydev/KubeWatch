@@ -5,7 +5,15 @@ metadata:
   namespace: kubewatch
   labels:
     app: kubewatch-app
+# Injected into the container as environment variables (envFrom in deployment.yaml).
+# Spring Boot maps them onto properties in application.yaml.
+# Pods read these at start-up: after editing, run
+#   kubectl rollout restart deployment/kubewatch-app -n kubewatch
 data:
-  SPRING_APPLICATION_NAME: "kubewatch-app"
-  SERVER_PORT: "8080"
+  # In-cluster DNS name of the Prometheus service created by kube-prometheus-stack
+  PROMETHEUS_URL: "http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090"
+  # The app's own Service - /api/traffic sends requests here so they are load-balanced across pods
+  SERVICE_URL: "http://kubewatch-app.kubewatch.svc.cluster.local:8080"
+  # Demo endpoints (/api/traffic, /api/load, /api/chaos/*). Set to "false" to disable them.
+  CHAOS_ENABLED: "true"
   MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,prometheus,info,metrics"

@@ -5,16 +5,23 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// Point Prometheus at an unreachable address so the dashboard is deterministic (standalone mode)
+// even if a real Prometheus happens to be port-forwarded on localhost:9090.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "kubewatch.prometheus-url=http://127.0.0.1:1")
 @AutoConfigureMockMvc
 class HomeControllerTest {
 
@@ -24,16 +31,20 @@ class HomeControllerTest {
     @Autowired
     private TestRestTemplate restTemplate;
 
-    @LocalServerPort
-    private int port;
+    @Test
+    void root_servesDashboard() throws Exception {
+        mockMvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("index.html"));
+    }
 
     @Test
-    void homeEndpoint_returnsWelcome() throws Exception {
-        mockMvc.perform(get("/"))
+    void infoEndpoint_returnsWelcome() throws Exception {
+        mockMvc.perform(get("/api/info"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.application").value("KubeWatch"))
-                .andExpect(jsonPath("$.version").value("1.0.0"))
+                .andExpect(jsonPath("$.version").isNotEmpty())
                 .andExpect(jsonPath("$.message").exists());
     }
 
@@ -63,28 +74,55 @@ class HomeControllerTest {
     }
 
     @Test
-    void actuatorHealth_isAccessible() throws Exception {
-        mockMvc.perform(get("/actuator/health"))
+    void dashboard_fallsBackToStandaloneWithoutPrometheus() throws Exception {
+        mockMvc.perform(get("/api/dashboard"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("UP"));
+                .andExpect(jsonPath("$.mode").value("standalone"))
+                .andExpect(jsonPath("$.app.version").isNotEmpty())
+                .andExpect(jsonPath("$.local.heapUsedBytes").isNumber())
+                .andExpect(jsonPath("$.alerts").isArray());
     }
 
     @Test
-    void actuatorPrometheus_isAccessible() {
-        // Actuator prometheus endpoint is verified via TestRestTemplate
-        // against the real embedded server (not MockMvc)
-        String url = "http://localhost:" + port + "/actuator/prometheus";
-        ResponseEntity<String> response = restTemplate.getForEntity(url, String.class);
+    void alertWebhook_acceptsAlertmanagerPayload() throws Exception {
+        String payload = """
+                {"receiver":"kubewatch-app","status":"firing","alerts":[
+                  {"status":"firing","labels":{"alertname":"KubeWatchAppHighErrorRate","severity":"warning"},
+                   "annotations":{"summary":"High HTTP 5xx error rate"},"startsAt":"2026-01-01T00:00:00Z"}]}
+                """;
+        mockMvc.perform(post("/api/alerts/webhook").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.received").value(1));
+        mockMvc.perform(get("/api/alerts/received"))
+                .andExpect(jsonPath("$.notifications[0].alertname").value("KubeWatchAppHighErrorRate"));
+    }
 
-        // Debug: if this fails, the prometheus endpoint might not be registered
-        // Check: "Exposing N endpoint(s)" in the logs
-        if (response.getStatusCode().is2xxSuccessful()) {
-            assertThat(response.getBody()).contains("jvm_memory");
-        } else {
-            // Fallback: verify at least the actuator base is reachable
-            ResponseEntity<String> actuatorResponse = restTemplate.getForEntity(
-                    "http://localhost:" + port + "/actuator", String.class);
-            assertThat(actuatorResponse.getStatusCode().is2xxSuccessful()).isTrue();
-        }
+    @Test
+    void cpuLoad_isAccepted() throws Exception {
+        mockMvc.perform(post("/api/load").param("seconds", "1").param("threads", "1"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.action").value("cpu-load"));
+    }
+
+    @Test
+    void actuatorHealth_exposesProbeGroups() throws Exception {
+        mockMvc.perform(get("/actuator/health")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+        mockMvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+        mockMvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+    }
+
+    @Test
+    void actuatorPrometheus_exportsAppAndLatencyHistogram() throws Exception {
+        mockMvc.perform(get("/api/metrics-demo")).andExpect(status().isOk());
+
+        ResponseEntity<String> response = restTemplate.getForEntity("/actuator/prometheus", String.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody())
+                .contains("jvm_memory_used_bytes")
+                .contains("kubewatch_requests_total")
+                .contains("kubewatch_errors_total")
+                // Required by the p95 latency panel and alert queries
+                .contains("http_server_requests_seconds_bucket");
     }
 }
