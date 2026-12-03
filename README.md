@@ -86,21 +86,31 @@ docs/                        architecture.md, DEMO_GUIDE.md (step-by-step viva s
 
 ---
 
-## 3. Prerequisites (Windows 11)
+## 3. Prerequisites (Windows 10/11)
 
-| Tool | Check | Notes |
-|------|-------|-------|
-| Docker Desktop | `docker info` | must be **running**; give it ≥ 6 GB RAM (Settings → Resources) |
-| Minikube | `minikube version` | Docker driver |
-| kubectl | `kubectl version --client` | ships with Docker Desktop |
-| Helm 3+ | `helm version` | |
-| Java 21 + Maven *(optional)* | `java -version` | only to build/test outside Docker |
+**Your PC needs:** 16 GB RAM (8 GB minimum, with other apps closed), 4+ CPU cores, **≥ 15 GB free disk on the drive Docker uses**, and internet for the first run (about 1.5 GB of images are downloaded once).
+
+| Tool | Install (PowerShell) | Check |
+|------|----------------------|-------|
+| Git | `winget install Git.Git` | `git --version` |
+| Docker Desktop | `winget install Docker.DockerDesktop` (then start it; Settings → Resources: ≥ 6 GB memory) | `docker info` |
+| Minikube | `winget install Kubernetes.minikube` | `minikube version` |
+| kubectl | included with Docker Desktop (or `winget install Kubernetes.kubectl`) | `kubectl version --client` |
+| Helm | `winget install Helm.Helm` | `helm version` |
+| Java 21 + Maven *(optional)* | only to build/test outside Docker | `java -version` |
+
+Open a **new** PowerShell window after installing so the tools are on the PATH.
+
+> **macOS / Linux:** the `.bat` scripts are Windows-only; follow the *Manual setup* commands below instead (same tools, installed with Homebrew or your package manager).
 
 ---
 
 ## 4. Quick start
 
 ```powershell
+git clone https://github.com/surajydev/KubeWatch.git
+cd KubeWatch
+# Start Docker Desktop and wait for "Engine running", then:
 .\scripts\setup.bat          # ~10 min the first time: cluster, image, app, monitoring stack
 .\scripts\port-forward.bat   # opens 4 auto-reconnecting port-forwards and the dashboard
 .\scripts\verify.bat         # PASS/FAIL check of every component
@@ -221,7 +231,30 @@ Opening `app/src/main/resources/static/index.html` without a backend (or the Ver
 
 ---
 
-## 10. Troubleshooting
+## 10. Public deployment on AWS EC2 (optional)
+
+The same project can run on one AWS EC2 server so anyone can open it in a browser (no local install).
+
+```powershell
+# Needs: AWS CLI v2 logged in (aws configure). Creates resources in your account (~USD 0.10/hour, Free Tier credits on new accounts).
+powershell -ExecutionPolicy Bypass -File scripts\aws\aws-up.ps1      # create server + deploy (~15 min)
+powershell -ExecutionPolicy Bypass -File scripts\aws\aws-stop.ps1    # pause billing
+powershell -ExecutionPolicy Bypass -File scripts\aws\aws-start.ps1   # start again (prints the new public IP)
+powershell -ExecutionPolicy Bypass -File scripts\aws\aws-tunnel.ps1  # private access to Prometheus / Alertmanager
+powershell -ExecutionPolicy Bypass -File scripts\aws\aws-destroy.ps1 # delete everything
+```
+
+| Created | Details |
+|---------|---------|
+| EC2 instance `kubewatch` | m7i-flex.large (2 vCPU, 8 GB), Ubuntu 24.04, 30 GB gp3, region ap-south-1 |
+| Security group `kubewatch-sg` | 8080 (dashboard) and 3000 (Grafana, read-only) public; SSH only from your network and EC2 Instance Connect |
+| Key pair `kubewatch-key` | private key saved to `%USERPROFILE%\.ssh\kubewatch-key.pem` |
+
+On the server, `cloud-init.yaml` installs Docker, Minikube, kubectl and Helm; `scripts/setup.sh` deploys everything (with `monitoring/values-aws.yaml`); `scripts/aws/expose.sh` publishes the ports as systemd services that survive reboots. Grafana gets a random admin password (saved to `%USERPROFILE%\.ssh\kubewatch-grafana-admin.txt`) and anonymous read-only viewing. Prometheus and Alertmanager stay private.
+
+---
+
+## 11. Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|

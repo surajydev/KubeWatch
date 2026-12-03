@@ -38,7 +38,7 @@
       "title": "Application Status",
       "type": "stat",
       "targets": [
-        { "expr": "up{job=\"kubewatch-app\"}", "legendFormat": "{{pod}}", "refId": "A" }
+        { "expr": "up{job=\"kubewatch-app\"}", "legendFormat": "{{pod}}", "refId": "A", "instant": true }
       ]
     },
     {
@@ -62,7 +62,7 @@
       "title": "Running Pods",
       "type": "stat",
       "targets": [
-        { "expr": "sum(kube_pod_status_ready{namespace=\"kubewatch\", condition=\"true\"})", "legendFormat": "Ready Pods", "refId": "A" }
+        { "expr": "sum(kube_pod_status_ready{namespace=\"kubewatch\", condition=\"true\"})", "legendFormat": "Ready Pods", "refId": "A", "instant": true }
       ]
     },
     {
@@ -85,7 +85,7 @@
       "title": "Pod Restarts (Last 1h)",
       "type": "stat",
       "targets": [
-        { "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"kubewatch\"}[1h]))", "legendFormat": "Restarts", "refId": "A" }
+        { "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"kubewatch\"}[1h]))", "legendFormat": "Restarts", "refId": "A", "instant": true }
       ]
     },
     {
@@ -97,7 +97,7 @@
       "title": "Error Rate (5xx/total)",
       "type": "stat",
       "targets": [
-        { "expr": "sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", uri!~\"/actuator.*\", status=~\"5..\"}[5m])) / sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", uri!~\"/actuator.*\"}[5m]))", "legendFormat": "Error Rate", "refId": "A" }
+        { "expr": "sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", uri!~\"/actuator.*\", status=~\"5..\"}[5m])) / sum(rate(http_server_requests_seconds_count{application=\"kubewatch-app\", uri!~\"/actuator.*\"}[5m]))", "legendFormat": "Error Rate", "refId": "A", "instant": true }
       ]
     },
     {

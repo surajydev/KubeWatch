@@ -1,0 +1,19 @@
+#cloud-config
+# Runs once when the EC2 instance first boots (Ubuntu 24.04).
+# Installs Docker, Minikube, kubectl and Helm. The project itself is copied and
+# started by scripts/aws/aws-up.ps1 over SSH.
+package_update: true
+packages:
+  - docker.io
+  - git
+  - curl
+  - conntrack
+runcmd:
+  - usermod -aG docker ubuntu
+  - systemctl enable --now docker
+  # 2 GB swap file as a safety net for the 8 GB VM
+  - fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  - curl -fsSLo /usr/local/bin/minikube https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64 && chmod +x /usr/local/bin/minikube
+  - curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" && chmod +x /usr/local/bin/kubectl
+  - curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  - touch /var/lib/kubewatch-tools-ready

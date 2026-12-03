@@ -1,0 +1,33 @@
+# Extra Helm values for the public EC2 deployment (2 vCPU / 8 GB, m7i-flex.large).
+# Applied on top of values.yaml by scripts/aws/aws-up.ps1.
+
+# Lower CPU *requests* of the monitoring stack so the 2-CPU Minikube node
+# still has room for the HPA to schedule a 3rd app pod.
+prometheus:
+  prometheusSpec:
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "400Mi"
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: "25m"
+        memory: "48Mi"
+
+grafana:
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "160Mi"
+  # Grafana is published on port 3000. Visitors can VIEW dashboards without logging in
+  # (anonymous Viewer: no editing, no settings). The admin password is NOT the demo one
+  # from values.yaml: aws-up.ps1 generates a random one and passes it with --set.
+  grafana.ini:
+    auth.anonymous:
+      enabled: true
+      org_name: Main Org.
+      org_role: Viewer
+    users:
+      allow_sign_up: false
