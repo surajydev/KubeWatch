@@ -78,6 +78,7 @@ if ($inst -eq 'None' -or -not $inst) {
   '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":30,"VolumeType":"gp3","DeleteOnTermination":true}}]' | Set-Content $bdm -Encoding ascii
   $inst = Invoke-AwsCli ec2 run-instances --image-id $ami --instance-type $InstanceType --key-name $KeyName `
     --security-group-ids $sg --block-device-mappings "file://$bdm" `
+    --instance-initiated-shutdown-behavior stop `
     --user-data "file://$PSScriptRoot\cloud-init.yaml" `
     --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$Name},{Key=Project,Value=KubeWatch}]" `
     --query "Instances[0].InstanceId"

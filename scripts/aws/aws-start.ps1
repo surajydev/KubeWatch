@@ -11,4 +11,9 @@ $ip = aws --region $Region ec2 describe-instances --instance-ids $id --query "Re
 $sg = aws --region $Region ec2 describe-security-groups --filters "Name=group-name,Values=kubewatch-sg" --query "SecurityGroups[0].GroupId" --output text
 $myIp = (Invoke-RestMethod https://checkip.amazonaws.com).Trim()
 aws --region $Region ec2 authorize-security-group-ingress --group-id $sg --protocol tcp --port 22 --cidr (($myIp -replace '\.\d+$', '.0') + '/24') 2>$null | Out-Null
-Write-Host "Running. In ~3-4 minutes open: http://${ip}:8080"
+$stopAt = (Get-Date).AddMinutes(30).ToString('HH:mm')
+Write-Host "Running. In ~3-4 minutes open:"
+Write-Host "  Dashboard: http://${ip}:8080"
+Write-Host "  Grafana:   http://${ip}:3000"
+Write-Host "AUTO-STOP: the server stops itself about 30 minutes after boot (around $stopAt)." -ForegroundColor Yellow
+Write-Host "Need more time? powershell -ExecutionPolicy Bypass -File scripts\aws\aws-extend.ps1" -ForegroundColor Yellow

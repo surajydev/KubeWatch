@@ -240,6 +240,7 @@ The same project can run on one AWS EC2 server so anyone can open it in a browse
 powershell -ExecutionPolicy Bypass -File scripts\aws\aws-up.ps1      # create server + deploy (~15 min)
 powershell -ExecutionPolicy Bypass -File scripts\aws\aws-stop.ps1    # pause billing
 powershell -ExecutionPolicy Bypass -File scripts\aws\aws-start.ps1   # start again (prints the new public IP)
+powershell -ExecutionPolicy Bypass -File scripts\aws\aws-extend.ps1  # postpone the auto-stop by 30 min
 powershell -ExecutionPolicy Bypass -File scripts\aws\aws-tunnel.ps1  # private access to Prometheus / Alertmanager
 powershell -ExecutionPolicy Bypass -File scripts\aws\aws-destroy.ps1 # delete everything
 ```
@@ -250,7 +251,7 @@ powershell -ExecutionPolicy Bypass -File scripts\aws\aws-destroy.ps1 # delete ev
 | Security group `kubewatch-sg` | 8080 (dashboard) and 3000 (Grafana, read-only) public; SSH only from your network and EC2 Instance Connect |
 | Key pair `kubewatch-key` | private key saved to `%USERPROFILE%\.ssh\kubewatch-key.pem` |
 
-On the server, `cloud-init.yaml` installs Docker, Minikube, kubectl and Helm; `scripts/setup.sh` deploys everything (with `monitoring/values-aws.yaml`); `scripts/aws/expose.sh` publishes the ports as systemd services that survive reboots. Grafana gets a random admin password (saved to `%USERPROFILE%\.ssh\kubewatch-grafana-admin.txt`) and anonymous read-only viewing. Prometheus and Alertmanager stay private.
+On the server, `cloud-init.yaml` installs Docker, Minikube, kubectl and Helm; `scripts/setup.sh` deploys everything (with `monitoring/values-aws.yaml`); `scripts/aws/expose.sh` publishes the ports as systemd services that survive reboots. **Auto-stop:** the server stops itself 30 minutes after every start (systemd schedules `shutdown`; the instance's shutdown behaviour is *stop*, so data is kept) – postpone with `aws-extend.ps1` or `sudo shutdown -c`. Grafana gets a random admin password (saved to `%USERPROFILE%\.ssh\kubewatch-grafana-admin.txt`) and anonymous read-only viewing. Prometheus and Alertmanager stay private.
 
 ---
 

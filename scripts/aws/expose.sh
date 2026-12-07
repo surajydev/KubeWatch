@@ -62,11 +62,35 @@ RestartSec=10
 WantedBy=multi-user.target
 EOF
 
+# Auto-stop: every boot schedules a shutdown after AUTOSTOP_MINUTES. EC2 treats a shutdown
+# from inside the instance as STOP (the instance is launched with
+# --instance-initiated-shutdown-behavior stop), so disk and data are kept.
+# Cancel for the current session:  sudo shutdown -c     Change the delay: edit /etc/default/kubewatch-autostop
+if [ ! -f /etc/default/kubewatch-autostop ]; then
+  echo "AUTOSTOP_MINUTES=30" > /etc/default/kubewatch-autostop
+fi
+cat > /etc/systemd/system/kubewatch-autostop.service <<'EOF'
+[Unit]
+Description=Stop this EC2 instance automatically some minutes after boot (cost safety)
+After=network-online.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/default/kubewatch-autostop
+ExecStart=/bin/sh -c '/sbin/shutdown -h +${AUTOSTOP_MINUTES} "KubeWatch auto-stop: this server stops ${AUTOSTOP_MINUTES} min after boot (cancel: sudo shutdown -c)"'
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
-systemctl enable kubewatch-minikube kubewatch-forward kubewatch-grafana kubewatch-traffic
+systemctl enable kubewatch-minikube kubewatch-forward kubewatch-grafana kubewatch-traffic kubewatch-autostop
 systemctl restart kubewatch-forward kubewatch-grafana
 sleep 5
 systemctl restart kubewatch-traffic
 PUBLIC_IP="$(curl -fsS http://checkip.amazonaws.com)"
 echo "Public dashboard: http://$PUBLIC_IP:8080"
 echo "Public Grafana:   http://$PUBLIC_IP:3000  (view without login)"
+# Start the auto-stop timer now as well (it then runs again on every boot)
+systemctl restart kubewatch-autostop
+. /etc/default/kubewatch-autostop
+echo "Auto-stop: this server stops itself ${AUTOSTOP_MINUTES} minutes after each start (cancel once: sudo shutdown -c)"

@@ -737,6 +737,8 @@ On the laptop, only I could see the project (`localhost`). To let anyone open it
 
 Other scripts: `aws-stop.ps1` (pause billing), `aws-start.ps1` (start again, prints the new IP), `aws-tunnel.ps1` (private SSH tunnel to Prometheus/Alertmanager), `aws-destroy.ps1` (delete everything).
 
+**Auto-stop (cost safety):** a systemd service `kubewatch-autostop` runs at every boot and schedules `shutdown -h +30`. The instance is configured with *instance-initiated shutdown behaviour = stop*, so the OS shutdown **stops** the EC2 instance (disk and data kept) instead of terminating it. The server therefore can never run for hours by mistake. `aws-extend.ps1` (or `sudo shutdown -c`) postpones it.
+
 **systemd** = Linux's service manager. My services start automatically when the server boots and restart themselves if they stop (`Restart=always`) – so after `aws-start.ps1` the whole demo comes back on its own.
 
 ### 19.5 Settings that differ on AWS (`monitoring/values-aws.yaml`)
