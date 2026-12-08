@@ -1,105 +1,226 @@
 # KubeWatch – Demonstration & Viva Guide
 
 > **Course:** INT334 – Enterprise Application Automation
-> **Demo length:** ~20 minutes · **Prepare:** 30 minutes before
+> **Demo length:** ~25 minutes · **Prepare:** 10 minutes before
+> **Where it runs:** everything (Docker, Minikube/Kubernetes, the app, Prometheus, Grafana, Alertmanager) runs on the **AWS EC2 server**. Your laptop is only a browser + one terminal.
 
-This is the presenter script: what to run, what the examiner will see, and what to say. Every scenario can be run from the **KubeWatch dashboard** (http://localhost:8080, "Demo scenarios" panel) or from `scripts\demo.bat`.
+The demo has two parts, listed separately:
 
----
+- **Part A – Dashboard demo:** everything you show by **clicking in the browser** (no commands).
+- **Part B – Server commands demo:** features you show by **running `kubectl` commands** on the EC2 server.
 
-## Before the demo (T – 30 min)
-
-1. **Free memory.** Close browsers tabs/IDEs you don't need. Docker Desktop → Settings → Resources: ≥ 6 GB.
-2. **Start Docker Desktop** and wait for "Engine running".
-3. Run the setup (safe to re-run; ~3 min if already set up, ~10 min from scratch):
-   ```powershell
-   cd <path-to-this-repo>      # e.g. cd D:\Project334
-   .\scripts\setup.bat
-   ```
-4. Start the port-forwards (4 windows open; leave them running — they reconnect on their own):
-   ```powershell
-   .\scripts\port-forward.bat
-   ```
-5. Check everything:
-   ```powershell
-   .\scripts\verify.bat          # expect: ALL CHECKS PASSED
-   ```
-6. Warm up the graphs: run `.\scripts\generate-traffic.bat` in its own window and **leave it running** for the whole demo (≈4 req/s with ~1 % errors). It keeps every chart alive and makes the injected error rate look realistic (~20 %).
-7. Open these tabs in order: **KubeWatch dashboard (:8080)**, **Grafana (:3000)**, **Prometheus alerts (:9090/alerts)**, **Alertmanager (:9093)**, and one terminal.
-
-> **If a step fails:** see *Recovery* at the end.
+Do Part A first, then Part B. A checklist at the end covers every feature.
 
 ---
 
-## The demonstration
+## Before the demo (T – 10 min)
 
-### 1 · Architecture (1 min, no commands)
-Show the diagram in `README.md`.
-> *"A Spring Boot service runs as 2+ pods behind a Kubernetes Service. Micrometer exposes metrics at /actuator/prometheus; Prometheus finds the pods through a ServiceMonitor and scrapes them every 15 seconds. Grafana and our own dashboard query Prometheus. Alert rules fire into Alertmanager, which calls a webhook back in our app. An HPA scales the deployment on CPU."*
+1. **Start the server** (from the project folder on your laptop):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\aws\aws-start.ps1
+   ```
+   It prints the server's **IP address** (it changes on every start) and the auto-stop time. Wait ~3–4 minutes.
+2. **Give yourself enough time** – the server stops itself 30 minutes after boot. Extend it to cover the whole demo:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\aws\aws-extend.ps1 -Minutes 90
+   ```
+3. **Open a terminal on the server** (needed for Part B) and leave it open:
+   ```powershell
+   ssh -i $HOME\.ssh\kubewatch-key.pem ubuntu@<IP>
+   ```
+   *(No laptop/SSH? AWS Console → EC2 → instance `kubewatch` → **Connect** → **EC2 Instance Connect** → Connect.)*
+4. **Open the browser tabs** (type `http://` yourself – not https):
+   - Tab 1: KubeWatch dashboard – `http://<IP>:8080`
+   - Tab 2: Grafana – `http://<IP>:3000`
+5. Press **Ctrl+F5** on the dashboard. The top banner should be green, **2/2 pods ready**, no alerts firing.
 
-### 2 · Kubernetes deployment (2 min)
-`demo.bat` → **1**  (or `kubectl get deploy,pods,svc,hpa -n kubewatch -o wide`)
+> Right after a start you may see a *Pod restarted* warning for ~10 minutes: the server rebooted, so the pod restart counters went up. It clears on its own.
 
-Point out: 2/2 pods Ready, ClusterIP Service, HPA `2–5` replicas at 70 % CPU, EndpointSlice listing the pod IPs.
-> *"Each pod has a startup probe (gives the JVM up to ~2 minutes), a readiness probe (controls whether it gets traffic) and a liveness probe (restarts it if it hangs). Configuration comes from a ConfigMap injected as environment variables."*
+---
 
-Optional: `kubectl describe deployment kubewatch-app -n kubewatch` → RollingUpdate `maxUnavailable 0, maxSurge 1`.
+## All links
 
-### 3 · Application & metrics (2 min)
-Open http://localhost:8080/api/info and http://localhost:8080/actuator/prometheus. Ctrl+F for:
-- `kubewatch_requests_total`, `kubewatch_errors_total` – our custom Micrometer counters
-- `http_server_requests_seconds_bucket` – latency histogram (used for p95)
-- `jvm_memory_used_bytes` – JVM metrics
-> *"These are the raw metrics Prometheus scrapes."*
+Replace `<IP>` with the address printed by `aws-start.ps1`.
 
-### 4 · Prometheus discovery (2 min)
-http://localhost:9090/targets → find `serviceMonitor/kubewatch/kubewatch-app-monitor/0` → **2/2 UP**.
-In *Query* run: `sum(up{job="kubewatch-app"})` → `2`.
-> *"We never edited Prometheus' config: the Prometheus Operator turns our ServiceMonitor into scrape configuration automatically."*
+| What | Link |
+|---|---|
+| **KubeWatch dashboard (main demo)** | `http://<IP>:8080` |
+| **Grafana – KubeWatch dashboard** | `http://<IP>:3000/d/kubewatch-app-dashboard/kubewatch-application-dashboard` |
+| Grafana – Prometheus overview (scrape targets) | dashboard → *Monitoring stack* → **Prometheus overview** |
+| Grafana – Prometheus alert rules | dashboard → *Monitoring stack* → **Prometheus alerts** |
+| Grafana – Alertmanager alerts | dashboard → *Monitoring stack* → **Alertmanager** |
+| App info (shows which pod answered) | `http://<IP>:8080/api/info` |
+| Raw metrics (what Prometheus scrapes) | `http://<IP>:8080/actuator/prometheus` |
+| Health probes | `http://<IP>:8080/actuator/health` |
+| Alerts the app received from Alertmanager | `http://<IP>:8080/api/alerts/received` |
+| Source code | https://github.com/surajydev/KubeWatch |
 
-### 5 · Dashboards (3 min)
-**KubeWatch dashboard (:8080):** status banner, KPI tiles, traffic/CPU/memory charts (30 min window from Prometheus), pod table with per-pod CPU, memory, restarts, image, and live alerts. The "you" tag marks the pod that served the page.
+Grafana is public **read-only** (anyone can view, nobody can edit). Prometheus and Alertmanager have no login of their own, so they are not opened to the internet – the public sees them through Grafana's read-only views.
 
-**Grafana (:3000, admin / kubewatch-admin):** opens on *KubeWatch Application Dashboard* (loaded automatically from a ConfigMap). Walk through the rows: health stats, request rate by URI, p95 latency, 4xx/5xx, JVM heap, pod CPU/memory.
-Bonus: *Dashboards → Kubernetes / Compute Resources / Namespace (Pods)* → namespace `kubewatch`.
+---
 
-### 6 · Load balancing (1 min)
-Dashboard → **Send traffic** (or `demo.bat` → 2). The Activity log shows the burst split, e.g. `…-7jvm6: 55 · …-hp8rk: 45`, and the pod table's *Req/s* column shows both pods taking traffic.
-> *"The requests go through the Kubernetes Service from inside the cluster, and kube-proxy spreads them across the ready pods."*
+# Part A – Dashboard demo (click only)
 
-### 7 · Error injection → alert (3 min, mostly waiting)
-Dashboard → **Inject 5xx errors** (or `demo.bat` → 3). This sends 90 failing requests spread over 90 s.
-- KPI *Error rate* turns red (> 10 %), the orange 5xx line rises.
-- http://localhost:9090/alerts: **KubeWatchAppHighErrorRate** goes *Pending* → *Firing* after 2 min (talk through scenario 8 meanwhile).
-- http://localhost:9093: the alert appears in Alertmanager.
-- Terminal: `kubectl logs -l app=kubewatch-app -n kubewatch --tail=20 | Select-String ALERT` shows `ALERT FIRING [warning] KubeWatchAppHighErrorRate` — Alertmanager delivered it to our webhook. The alerts card shows the delivered-notification count.
-> *"The rule is a PromQL ratio of 5xx to all requests over 5 minutes, excluding health-probe traffic, with a 2-minute 'for' clause to avoid flapping."*
+Everything here is done in the browser. Each button's result is written to the **Activity** panel on the right.
 
-### 8 · Self-healing (2 min)
-`demo.bat` → **5** deletes *one* pod and watches. The pod goes `Terminating`, a new one appears `ContainerCreating` → `Running` → `1/1`.
-> *"The ReplicaSet controller continuously reconciles actual state with desired state (2 replicas)."*
+### A1 · Introduce the project (2 min) – *no clicks*
+Show the dashboard top to bottom:
+- **Status banner** – overall health.
+- **KPI tiles** – requests/s, error rate, p95 latency, ready pods, CPU, memory.
+- **Charts** – traffic, CPU, memory (last 30 min, from Prometheus).
+- **Pods table** – each pod's name, status, CPU, memory, restarts, image. The **"you"** tag marks the pod that served this page.
+- **Alerts panel** – live alerts from Prometheus.
+- **Theme button** (top right) – light/dark.
+> *"KubeWatch is a Spring Boot app running as pods on Kubernetes, on an AWS EC2 server. Prometheus collects its metrics, Grafana and this dashboard show them, and Alertmanager sends alerts. Anyone with the link can open it."*
 
-### 9 · Liveness probe → container restart (2 min)
-Dashboard → **Fail liveness** (or `demo.bat` → 6). After ~30 s the **same pod** shows `RESTARTS 1`; the pod table on the dashboard shows the restart; **KubeWatchPodRestarted** fires.
-> *"Deleting a pod creates a new pod. A liveness failure restarts the container inside the same pod — that's what the restart counter and the restart alert measure."*
+### A2 · The app and its metrics (2 min)
+Open from the **Monitoring stack** card:
+- **API info** (`/api/info`) – app name, version, pod name.
+- **Raw metrics** (`/actuator/prometheus`) – press Ctrl+F and find:
+  `kubewatch_requests_total`, `kubewatch_errors_total` (our custom counters), `http_server_requests_seconds_bucket` (latency histogram for p95), `jvm_memory_used_bytes` (JVM metrics).
+- **Health probes** (`/actuator/health`) – the status Kubernetes checks.
+> *"Spring Boot Actuator and Micrometer expose these metrics; Prometheus scrapes them every 15 seconds."*
 
-### 10 · Autoscaling (3 min)
-Dashboard → **CPU load (4 min)** (or `demo.bat` → 4, which also watches the HPA).
-`kubectl get hpa -n kubewatch -w` → TARGETS rises above 70 % within ~1 min (metrics-server refreshes about once a minute on Minikube); **about 2 minutes** after starting the load REPLICAS goes 2 → 3. Talk through the HPA while you wait. The dashboard's "Ready pods" tile and pod table show the new pods. When the load stops, the HPA scales back to 2 after ~1–2 min.
-> *"Utilization is measured against the CPU request (250m). The HPA waits for 60 s of sustained load before scaling up, because a JVM burns a lot of CPU in its first minute and would otherwise trigger false scale-outs. We scale on CPU only — JVM memory doesn't shrink after load, so a memory target would scale out and never back in."*
+### A3 · Load balancing (2 min)
+1. Open **API info** and press **F5** 4–5 times → the `hostname` (pod name) changes between the two pods.
+2. Back on the dashboard click **Send traffic**.
+3. **Activity** shows the split, e.g. `…-rp8nk: 49 · …-z7ddm: 51`. The traffic chart rises and both pods show Req/s in the pods table.
+> *"Requests go through the Kubernetes Service, which spreads them across all ready pods."*
 
-### 11 · Zero-downtime rolling update (2 min)
-`demo.bat` → **7** builds `kubewatch-app:1.0.1`, updates the deployment and shows `rollout status` + `rollout history`. Refresh the dashboard: the header shows **v1.0.1**, the pod table shows the new image.
-> *"maxUnavailable 0 / maxSurge 1: a new pod must pass readiness before an old one is removed, so capacity never drops."*
-Then `demo.bat` → **8** to roll back.
+### A4 · Prometheus discovery (1 min)
+Monitoring stack → **Prometheus overview** → targets are up.
+> *"We never edited Prometheus' config: our ServiceMonitor tells the Prometheus Operator which pods to scrape, and new pods are discovered automatically."*
 
-### 12 · Total outage → AppDown (2 min, optional)
-`demo.bat` → **9** scales to 0. After ~1 min **KubeWatchAppDown** fires (Prometheus + Alertmanager). Restore with `demo.bat` → **10**.
-While the app is down you may also see **AlertmanagerFailedToSendAlerts** go pending: Alertmanager could not reach the app's webhook. That is the monitoring stack correctly monitoring itself; it clears a few minutes after the restore.
-> *"With zero pods there is no 'up' series at all, so the rule uses `or vector(0)` to still evaluate to 0."*
+### A5 · Grafana dashboard (2 min)
+Monitoring stack → **Grafana**. Walk through: pods up, request rate by URI, p95 latency, 4xx/5xx errors, JVM heap, CPU/memory per pod. Traffic from A3 shows as a spike.
+> *"Grafana draws these with PromQL queries. The dashboard is loaded automatically from a Kubernetes ConfigMap."*
 
-### 13 · Helm (1 min, talk only)
-`helm list -A` → the `monitoring` release (kube-prometheus-stack, pinned 93.11.0) installed with our `monitoring/values.yaml`. Mention `helm/kubewatch-app` packages the app itself.
+### A6 · Error alert (3 min, mostly waiting)
+1. Click **Inject 5xx errors** (90 failing requests over 90 s).
+2. The **Error rate** tile turns red and the 5xx line rises.
+3. Alerts panel / Monitoring stack → **Prometheus alerts**: **KubeWatchAppHighErrorRate** goes **Pending** (~30–45 s) → **Firing** (~2–3 min).
+4. Monitoring stack → **Alertmanager**: the alert is there.
+5. Open `/api/alerts/received` → the alert Alertmanager delivered to our app's webhook.
+> *"The rule fires when more than 10 % of requests fail for 2 minutes. Prometheus sends it to Alertmanager, which routes it to our webhook."*
+
+**→ Start A7 while you wait for the alert to fire.**
+
+### A7 · Autoscaling – HPA (4 min)
+1. Click **CPU load (4 min)**.
+2. CPU chart and tile go above 70 %.
+3. After **~2 minutes** a **3rd pod** appears in the pods table (Ready pods 3/3).
+4. ~1–2 minutes after the load ends it scales back to **2**.
+> *"The HPA checks CPU. If it stays above 70 % for a minute it adds a pod (minimum 2, maximum 5), and removes it when the load is gone."*
+
+*(Optional: run `kubectl get hpa -n kubewatch -w` in the server terminal to show TARGETS and REPLICAS changing – see B2.)*
+
+### A8 · Readiness probe – take a pod out of traffic (2 min)
+1. Click **Fail readiness (45s)**.
+2. In the pods table that pod becomes **Not ready**; its **restart count does not change**.
+3. After 45 s it is **Ready** again.
+> *"A failing readiness probe removes the pod from the Service so it gets no traffic – but Kubernetes does not restart it. Users never reach a broken pod."*
+
+### A9 · Liveness probe – self-healing restart (2 min)
+1. Click **Fail liveness** and confirm.
+2. The page may show *offline* for 5–10 s (it reconnects by itself).
+3. After ~30 s that pod's **restart count goes up by 1** and it becomes Ready again. **KubeWatchPodRestarted** appears in alerts.
+> *"A failing liveness probe means the app is stuck, so the kubelet restarts the container. That is self-healing."*
+
+---
+
+# Part B – Server commands demo (kubectl on EC2)
+
+Run these in the **server terminal** (`ssh … ubuntu@<IP>` from *Before the demo*, step 3). Keep the **dashboard visible** next to the terminal – the pods table shows every change.
+
+> When pods are replaced, the dashboard may show *offline* for 5–10 s. The public port reconnects automatically – just wait.
+
+### B1 · Kubernetes objects (2 min)
+```bash
+kubectl get deploy,pods,svc,hpa -n kubewatch -o wide
+kubectl get pods -A
+```
+Point out: Deployment with **2/2** pods, ClusterIP **Service**, **HPA 2–5 at 70 % CPU**, and the monitoring pods (Prometheus, Grafana, Alertmanager) in namespace `monitoring`.
+```bash
+kubectl describe deployment kubewatch-app -n kubewatch | grep -A3 -E "StrategyType|Liveness|Readiness|Startup"
+```
+> *"Rolling update with maxUnavailable 0 / maxSurge 1; three probes – startup, readiness, liveness. Configuration comes from a ConfigMap."*
+
+### B2 · Watch the autoscaler (during A7)
+```bash
+kubectl get hpa -n kubewatch -w        # Ctrl+C to stop
+```
+TARGETS rises above 70 %, then REPLICAS goes 2 → 3.
+
+### B3 · Self-healing – delete a pod (2 min)
+```bash
+kubectl get pods -n kubewatch
+kubectl delete pod <one-pod-name> -n kubewatch --wait=false
+kubectl get pods -n kubewatch -w       # Ctrl+C when the new pod is 1/1
+```
+A new pod with a **new name** is created and Ready in ~20 s; the dashboard pods table shows it.
+> *"The ReplicaSet always brings the actual state back to the desired state: 2 replicas."*
+
+### B4 · Zero-downtime rolling update (3 min)
+```bash
+# create the v1.0.1 image once (skipped if it already exists)
+minikube image ls | grep -q kubewatch-app:1.0.1 || { mkdir -p /tmp/v101 && printf 'FROM docker.io/library/kubewatch-app:1.0.0\nENV APP_VERSION=1.0.1\n' > /tmp/v101/Dockerfile && minikube image build -t kubewatch-app:1.0.1 /tmp/v101; }
+
+kubectl set image deployment/kubewatch-app kubewatch-app=kubewatch-app:1.0.1 -n kubewatch
+kubectl annotate deployment/kubewatch-app -n kubewatch kubernetes.io/change-cause="Rolling update to 1.0.1" --overwrite
+kubectl rollout status deployment/kubewatch-app -n kubewatch
+kubectl rollout history deployment/kubewatch-app -n kubewatch
+```
+Dashboard (Ctrl+F5): the header shows **v1.0.1**, pods table shows image `kubewatch-app:1.0.1`.
+> *"A new pod must pass its readiness probe before an old one is removed, so capacity never drops."*
+
+### B5 · Rollback (1 min)
+```bash
+kubectl rollout undo deployment/kubewatch-app -n kubewatch
+kubectl rollout status deployment/kubewatch-app -n kubewatch
+```
+The dashboard returns to **v1.0.0**.
+
+### B6 · Total outage → AppDown alert (3 min, optional)
+```bash
+kubectl scale deployment/kubewatch-app --replicas=0 -n kubewatch
+```
+The dashboard goes **offline** (no pods left). In **Grafana** (`:3000` – still up) → Alerting → **KubeWatchAppDown** goes Pending → **Firing** after ~1–2 min.
+Restore:
+```bash
+kubectl scale deployment/kubewatch-app --replicas=2 -n kubewatch
+kubectl rollout status deployment/kubewatch-app -n kubewatch --timeout=180s
+```
+> *"With zero pods there is no `up` series at all, so the rule uses `or vector(0)` to still evaluate to 0 and fire."*
+
+### B7 · Alert delivery in the logs (1 min)
+```bash
+kubectl logs -l app=kubewatch-app -n kubewatch --tail=200 --prefix | grep ALERT
+```
+Shows `ALERT FIRING … KubeWatchAppHighErrorRate` (and RESOLVED) – Alertmanager called our webhook.
+
+### B8 · Helm (1 min)
+```bash
+helm list -A
+```
+The `monitoring` release (kube-prometheus-stack 93.11.0) installed the whole monitoring stack from `monitoring/values.yaml` in one command. `helm/kubewatch-app` packages our app as a chart.
+
+### B9 · The server itself (1 min)
+```bash
+docker --version; minikube status; kubectl version --client
+systemctl list-units 'kubewatch-*' --no-pager
+sudo shutdown --show
+```
+> *"Docker, Minikube, kubectl and Helm are installed on the EC2 server by cloud-init. systemd services start Minikube, expose the dashboard and Grafana, and stop the server automatically after 30 minutes to save cost."*
+
+---
+
+## After the demo
+
+Stop the server (keeps everything for next time):
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\aws\aws-stop.ps1
+```
+(It also stops by itself at the auto-stop time.)
 
 ---
 
@@ -107,12 +228,26 @@ While the app is down you may also see **AlertmanagerFailedToSendAlerts** go pen
 
 | Problem | Fix |
 |---------|-----|
-| Dashboard shows "Connection lost" | Wait 2–5 s — the port-forward window reconnects automatically |
-| Port-forward window closed | Re-run `.\scripts\port-forward.bat` |
-| Pods `Pending` after scaling | Node is out of CPU/memory; that's the scheduler working — scale down |
-| Alert not firing yet | Check the `for:` duration; Prometheus evaluates every 15 s |
-| HPA `<unknown>` | `minikube addons enable metrics-server`, wait 1 min |
-| Everything broken | `minikube stop; minikube start; .\scripts\setup.bat` |
+| Link does not open | Type `http://<IP>:8080` yourself (browser may force https); check the IP from `aws-start.ps1` – it changes on every start |
+| Dashboard shows *offline* / "Connection lost" | Wait 5–10 s – the public port reconnects after pods change |
+| `ssh` times out | Your internet IP changed: run `aws-start.ps1` again (it allows your new IP) or use **EC2 Instance Connect** in the AWS Console |
+| Server stopped during the demo | Auto-stop reached: `aws-start.ps1`, wait 3–4 min, then `aws-extend.ps1 -Minutes 60` |
+| 4th pod `Pending` | The 2-CPU server only fits 3 app pods – that is the scheduler working; say so |
+| Alert not firing yet | Check its `for:` time; Prometheus evaluates every 15 s |
+| HPA shows `<unknown>` | metrics-server starts ~1 min after boot – wait |
+
+---
+
+## Running locally instead (no AWS)
+
+On a PC with Docker Desktop (≥ 6 GB RAM for Docker):
+```powershell
+.\scripts\setup.bat          # builds and deploys everything on Minikube
+.\scripts\port-forward.bat   # dashboard :8080, Grafana :3000, Prometheus :9090, Alertmanager :9093
+.\scripts\verify.bat         # expect: ALL CHECKS PASSED
+.\scripts\demo.bat           # menu with the Part B scenarios
+```
+Part A is identical at `http://localhost:8080`; the Monitoring stack card then opens Prometheus and Alertmanager directly (Grafana login: admin / kubewatch-admin).
 
 ---
 
@@ -121,55 +256,70 @@ While the app is down you may also see **AlertmanagerFailedToSendAlerts** go pen
 **What problem does the project solve?**
 Observability for a containerised service: we can see whether it is up, how fast and how often it fails, how much CPU/memory it uses, and we are alerted automatically — while Kubernetes keeps it running (self-healing, autoscaling, rolling updates).
 
+**Where does it run? Why Minikube on EC2 and not EKS?**
+On one AWS EC2 server (m7i-flex.large, Free-Tier eligible) running Docker + Minikube. EKS charges for its control plane and needs extra worker nodes, which the Free Tier does not cover; Minikube gives the same Kubernetes API on one server.
+
 **How does Prometheus find the pods?**
-The ServiceMonitor (a Prometheus Operator CRD) selects the Service by label `app=kubewatch-app` and port `http`. The operator turns it into scrape config; Prometheus then scrapes every pod behind the Service (via its Endpoints) at `/actuator/prometheus` every 15 s and adds `namespace`, `pod` and `service` labels.
+The ServiceMonitor (a Prometheus Operator CRD) selects the Service by label `app=kubewatch-app` and port `http`. The operator turns it into scrape config; Prometheus then scrapes every pod behind the Service at `/actuator/prometheus` every 15 s and adds `namespace`, `pod` and `service` labels.
 
 **What is Micrometer?**
 A vendor-neutral metrics facade for the JVM (like SLF4J for metrics). Spring Boot Actuator auto-instruments HTTP requests and JVM internals; we add custom counters and a timer. The Prometheus registry renders them in Prometheus' text format.
 
 **How is p95 latency calculated?**
-The app publishes a histogram (`http_server_requests_seconds_bucket`, enabled with `percentiles-histogram` in application.yaml). Prometheus computes `histogram_quantile(0.95, …)` over the bucket rates, so it aggregates correctly across pods.
+The app publishes a histogram (`http_server_requests_seconds_bucket`). Prometheus computes `histogram_quantile(0.95, …)` over the bucket rates, so it aggregates correctly across pods.
 
 **Difference between the three probes?**
-Startup: holds the other probes off until the JVM has started. Readiness: failing removes the pod from Service endpoints (no traffic) but does not restart it. Liveness: failing makes the kubelet restart the container.
+Startup: holds the other probes off until the JVM has started. Readiness: failing removes the pod from the Service (no traffic) but does not restart it. Liveness: failing makes the kubelet restart the container.
 
 **Pod restart vs pod replacement?**
 A liveness failure or crash restarts the *container* inside the same pod (restart count +1). Deleting a pod makes the ReplicaSet create a *new* pod (new name, restart count 0).
 
 **How does the HPA work here?**
-metrics-server reports pod CPU; the HPA compares average usage to 70 % of the CPU *request* (250m) and adjusts replicas between 2 and 5. Both directions use a 60 s stabilisation window: scale-up needs a minute of sustained load (ignores JVM start-up spikes), scale-down waits a minute after load drops.
+metrics-server reports pod CPU; the HPA compares average usage to 70 % of the CPU *request* (250m) and adjusts replicas between 2 and 5. Both directions use a 60 s stabilisation window. We scale on CPU only — JVM memory doesn't shrink after load, so a memory target would scale out and never back in.
 
 **Why are the errors injected over 90 s and not all at once?**
-Micrometer creates a counter series the first time a status code is seen, so after a pod starts, a single burst creates the series already at its final value. `rate()` has no earlier sample to compare with and reports 0. Spreading the requests makes the counter rise across several 15 s scrapes, which is exactly what `rate()` measures.
+`rate()` needs the counter to rise across several 15 s scrapes. A single burst right after a pod starts creates the series already at its final value, so `rate()` would report 0.
 
 **Why `maxUnavailable: 0`?**
 So a rollout never reduces serving capacity: a new pod must become ready before an old one is terminated.
 
 **How do alerts reach someone?**
-Prometheus evaluates PrometheusRules every 15 s; when an expression stays true for its `for:` duration the alert fires to Alertmanager, which groups, de-duplicates, inhibits (critical suppresses matching warnings) and routes it. Our route sends it to a webhook in the app; email/Slack receivers could be added in values.yaml.
+Prometheus evaluates PrometheusRules every 15 s; when an expression stays true for its `for:` duration the alert goes to Alertmanager, which groups, de-duplicates, inhibits (critical suppresses matching warnings) and routes it. Our route sends it to a webhook in the app; email/Slack receivers could be added in values.yaml.
+
+**Why are Prometheus and Alertmanager not public?**
+They have no login: anyone could create silences or reload Prometheus. Only the app and a read-only Grafana are exposed; Grafana blocks write requests from anonymous viewers (HTTP 403).
 
 **Why a multi-stage Dockerfile?**
 The JDK + Maven stage builds the JAR; the final image contains only a JRE and the JAR (smaller, fewer CVEs, no build tools), runs as a non-root user, and sizes the heap from the container's memory limit (`MaxRAMPercentage`).
 
 **Why Helm?**
-It installs the entire monitoring stack (operator, Prometheus, Alertmanager, Grafana, exporters, CRDs, default rules and dashboards) as one versioned release configured by a single values file, and supports upgrade and rollback. Our app is packaged as a chart too.
+It installs the entire monitoring stack (operator, Prometheus, Alertmanager, Grafana, exporters, CRDs, rules, dashboards) as one versioned release configured by a single values file, and supports upgrade and rollback.
 
 **What would you change for production?**
-Persistent storage for Prometheus, real notification receivers, secrets for credentials instead of plain values, an Ingress with TLS instead of port-forward, an image registry with pinned digests, authentication on the chaos endpoints (or disable them), resource quotas and PodDisruptionBudgets.
+Managed Kubernetes (EKS) with several nodes, persistent storage for Prometheus, real notification receivers (email/Slack), secrets for credentials, an Ingress with TLS and a domain instead of port-forward, an image registry (ECR) with pinned digests, authentication on the demo endpoints, and PodDisruptionBudgets.
 
 ---
 
-## Checklist
+## Checklist – every feature
 
-- [ ] `verify.bat` → all checks pass
-- [ ] Pods, Service, HPA shown
-- [ ] `/actuator/prometheus` custom metrics shown
-- [ ] Prometheus target UP
-- [ ] KubeWatch dashboard + Grafana dashboard live
-- [ ] Load-balanced traffic distribution shown
-- [ ] Error alert pending → firing → Alertmanager → app log
-- [ ] Pod deleted and replaced
-- [ ] Liveness failure → container restart
-- [ ] HPA scaled out and back in
-- [ ] Rolling update to 1.0.1 and rollback
-- [ ] (Optional) AppDown on scale to 0
+**Part A – Dashboard**
+- [ ] A1 Dashboard tour (KPIs, charts, pods table, alerts, theme)
+- [ ] A2 `/api/info`, `/actuator/prometheus` custom metrics, `/actuator/health`
+- [ ] A3 Load balancing (pod name changes + Send traffic split)
+- [ ] A4 Prometheus targets up
+- [ ] A5 Grafana dashboard
+- [ ] A6 Error alert Pending → Firing → Alertmanager → `/api/alerts/received`
+- [ ] A7 HPA scales 2 → 3 → 2
+- [ ] A8 Readiness: pod Not ready, no restart
+- [ ] A9 Liveness: container restart, PodRestarted alert
+
+**Part B – Server commands**
+- [ ] B1 Deployment, Service, HPA, probes
+- [ ] B2 HPA watch
+- [ ] B3 Pod deleted → replaced
+- [ ] B4 Rolling update to 1.0.1
+- [ ] B5 Rollback to 1.0.0
+- [ ] B6 Scale to 0 → AppDown alert → restore
+- [ ] B7 Alert webhook in logs
+- [ ] B8 Helm release
+- [ ] B9 Docker/Minikube/systemd/auto-stop on EC2

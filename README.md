@@ -81,7 +81,14 @@ monitoring/
   grafana-dashboards/        Grafana dashboard JSON (auto-loaded by setup.bat)
 helm/kubewatch-app/          Same app packaged as a Helm chart (alternative to k8s/)
 scripts/                     setup, port-forward, demo, generate-traffic, verify, cleanup
-docs/                        architecture.md, DEMO_GUIDE.md (step-by-step viva script)
+  aws/                       aws-up/start/stop/extend/tunnel/destroy, cloud-init, expose.sh
+docs/
+  DEMO_GUIDE.md              presenter script: Part A dashboard clicks, Part B kubectl steps, checklist
+  EXPLAIN_TO_TEACHER.md      plain-language explanation of every part
+  VIVA_NOTES.md              viva notes on the topics the project uses
+  PROJECT_REPORT.md          full project report (use cases, tools, syllabus mapping)
+  architecture.md            architecture details
+  screenshots/               presentation screenshots with an index
 ```
 
 ---
@@ -191,6 +198,20 @@ The demo endpoints are on by default for the viva; set `CHAOS_ENABLED: "false"` 
 
 Alertmanager delivers every alert to `POST /api/alerts/webhook` on the app (see `monitoring/values.yaml`). The app logs it (`kubectl logs -l app=kubewatch-app -n kubewatch`) and counts it in `kubewatch_alert_notifications_total`. To add email or Slack, add a receiver there.
 
+**Alert timing.** Prometheus scrapes and evaluates the rules every **15 s**. A rule must stay true for its *for* time (above) before it fires, so short blips don't alert. Alertmanager then waits `group_wait` (**10 s**, critical **5 s**) to group alerts, re-sends after `group_interval` **1 min** for new alerts in a group, and repeats a still-firing alert every **1 h**. Measured in the demo: *HighErrorRate* pending after ~30–45 s, firing after ~2.5 min; *AppDown* firing ~1.5 min after scaling to 0.
+
+### Autoscaling (HPA) timing
+
+| Setting (`k8s/hpa.yaml`) | Value |
+|---|---|
+| Target | **70 %** average CPU of the **250m request** (the dashboard's *CPU vs limit* tile uses the 500m limit, so ~35 % there ≈ 70 % for the HPA) |
+| Replicas | min **2**, max **5** |
+| Scale up | CPU above target for **60 s** (stabilisation window), then up to **+2 pods / 30 s** |
+| Scale down | low CPU for **60 s**, then **−1 pod / 30 s** (default would be 5 min) |
+| Metric source | metrics-server (CPU per pod), HPA re-evaluates every 15 s |
+
+One click on **CPU load (4 min)** is enough: a 3rd pod appears after **~2 min** and the deployment returns to 2 pods ~1–2 min after the load ends. The HPA shows `<unknown>` for about a minute after the cluster starts, until metrics-server has data. CPU only, because a JVM keeps its heap after load drops; a memory target would never scale back in.
+
 ---
 
 ## 7. Useful PromQL
@@ -253,6 +274,21 @@ powershell -ExecutionPolicy Bypass -File scripts\aws\aws-destroy.ps1 # delete ev
 
 On the server, `cloud-init.yaml` installs Docker, Minikube, kubectl and Helm; `scripts/setup.sh` deploys everything (with `monitoring/values-aws.yaml`); `scripts/aws/expose.sh` publishes the ports as systemd services that survive reboots. **Auto-stop:** the server stops itself 30 minutes after every start (systemd schedules `shutdown`; the instance's shutdown behaviour is *stop*, so data is kept) – postpone with `aws-extend.ps1` or `sudo shutdown -c`. Grafana gets a random admin password (saved to `%USERPROFILE%\.ssh\kubewatch-grafana-admin.txt`) and anonymous read-only viewing. Prometheus and Alertmanager stay private.
 
+**Public links** (`<IP>` is printed by `aws-start.ps1` and changes on every start; type `http://`, not https):
+
+| Link | What |
+|---|---|
+| `http://<IP>:8080` | KubeWatch dashboard with the demo buttons |
+| `http://<IP>:3000/d/kubewatch-app-dashboard/kubewatch-application-dashboard` | Grafana, KubeWatch dashboard (read-only) |
+| `http://<IP>:8080/api/info` | Pod name changes on refresh (load balancing) |
+| `http://<IP>:8080/api/alerts/received` | Alerts delivered by Alertmanager |
+
+When the dashboard is opened on the server (not `localhost`), its **Monitoring stack** tiles switch from the local port-forward URLs to Grafana's read-only views: *Grafana*, *Prometheus overview* (targets), *Prometheus alerts* (rule state) and *Alertmanager* (active alerts). Anonymous viewers cannot write through Grafana's data-source proxy (control calls such as `/-/reload` return 403).
+
+**Demo on AWS:** follow [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md): Part A is clicks on the dashboard; Part B runs `kubectl` on the server over `ssh -i $HOME\.ssh\kubewatch-key.pem ubuntu@<IP>` (or EC2 Instance Connect). Part B also has the one-line command that creates the `kubewatch-app:1.0.1` image on the server for the rolling-update demo. Extend the auto-stop before a long demo: `aws-extend.ps1 -Minutes 90`.
+
+**Why Minikube on EC2 and not EKS or k3s?** EKS charges for its control plane and needs worker nodes outside the Free Tier. k3s would work too, but Minikube is the same tool used locally. The manifests, Helm charts and rules are standard Kubernetes and run unchanged on any of them. The app is exposed through its **ClusterIP Service** plus `kubectl port-forward` (a systemd service) and the security group; an Ingress or cloud load balancer would be the production choice.
+
 ---
 
 ## 11. Troubleshooting
@@ -266,5 +302,9 @@ On the server, `cloud-init.yaml` installs Docker, Minikube, kubectl and Helm; `s
 | HPA shows `<unknown>` | `minikube addons enable metrics-server`, wait ~1 min |
 | Prometheus target missing | `kubectl get servicemonitor -n kubewatch`; values.yaml must keep `serviceMonitorSelectorNilUsesHelmValues: false` |
 | Port-forward dropped | `port-forward.bat` windows reconnect automatically within 2 s |
+| AWS link does not open | Type `http://<IP>:8080` yourself (the browser may force https) and use the IP from the latest `aws-start.ps1` |
+| AWS dashboard *offline* for a few seconds | Pods were replaced (self-healing, liveness, rollout); the public port reconnects in 5–10 s |
+| `ssh` to the server times out | Your internet IP changed: run `aws-start.ps1` again (it allows your new IP) or use EC2 Instance Connect |
+| *Pod restarted* warning right after `aws-start` | The reboot restarted the containers; it clears after 10 minutes |
 
 Cleanup: `.\scripts\cleanup.bat` (removes the namespaces and Helm releases; leaves Minikube running).

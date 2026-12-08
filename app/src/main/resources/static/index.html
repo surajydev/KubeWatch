@@ -335,8 +335,8 @@ footer { max-width: 1400px; margin: 0 auto; padding: 0 24px 28px; color: var(--i
   </section>
 
   <section class="card">
-    <div class="card-head"><h2>Monitoring stack</h2><span class="sub">run scripts\port-forward.bat first</span></div>
-    <div class="links">
+    <div class="card-head"><h2>Monitoring stack</h2><span class="sub" id="mon-hint">run scripts\port-forward.bat first</span></div>
+    <div class="links" id="mon-links">
       <a href="http://localhost:3000" target="_blank" rel="noopener">Grafana<span>:3000 · admin / kubewatch-admin</span></a>
       <a href="http://localhost:9090/targets" target="_blank" rel="noopener">Prometheus targets<span>:9090/targets</span></a>
       <a href="http://localhost:9090/alerts" target="_blank" rel="noopener">Prometheus alerts<span>:9090/alerts</span></a>
@@ -401,6 +401,23 @@ footer { max-width: 1400px; margin: 0 auto; padding: 0 24px 28px; color: var(--i
   };
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const setText = (id, html) => { $(id).innerHTML = html; };
+
+  // ---------------------------------------------------------------- monitoring links
+  // Locally the stack is reached through port-forward on localhost. On the AWS server only the
+  // app (:8080) and a read-only Grafana (:3000) are public, so Prometheus and Alertmanager are
+  // shown through Grafana's read-only views instead of their own (unauthenticated) UIs.
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && location.port === '8080') {
+    const g = `${location.protocol}//${location.hostname}:3000`;
+    const links = [
+      [`${g}/d/kubewatch-app-dashboard/kubewatch-application-dashboard`, 'Grafana', ':3000 · KubeWatch dashboard'],
+      [`${g}/d/9fa0d141-d019-4ad7-8bc5-42196ee308bd/prometheus-overview`, 'Prometheus overview', 'scrape targets &amp; health'],
+      [`${g}/alerting/list?search=datasource:Prometheus`, 'Prometheus alerts', 'alert rules &amp; state'],
+      [`${g}/alerting/groups?alertmanager=Alertmanager`, 'Alertmanager', 'active alert groups'],
+    ];
+    const anchors = document.querySelectorAll('#mon-links a:not([data-app-link])');
+    links.forEach(([href, title, sub], i) => { anchors[i].href = href; anchors[i].innerHTML = `${title}<span>${sub}</span>`; });
+    $('mon-hint').textContent = 'public, read-only views';
+  }
 
   // ---------------------------------------------------------------- theme
   const savedTheme = localStorage.getItem('kw-theme');
